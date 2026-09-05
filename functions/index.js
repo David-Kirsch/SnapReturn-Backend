@@ -1179,8 +1179,12 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
   const {itemName, brandOrMerchant, category} = request.data;
   const promptText = `Search for official US manufacturer
   warranty for: Item "${itemName}", Brand/Merchant "${brandOrMerchant}",
-  Category "${category}". Return ONLY valid JSON matching detailed
-  warranty schema.`;
+  Category "${category}".
+  CRITICAL REQUIREMENT: ALWAYS return contact information in the response.
+  Provide a support telephone number, email, or at the absolute minimum
+  the official manufacturer support website URL for filing claims
+  in "claim_url" and "support_phone".
+  Return ONLY valid JSON matching detailed warranty schema.`;
   const result = await model.generateContent(promptText);
   return {text: result.response.text()};
 });
