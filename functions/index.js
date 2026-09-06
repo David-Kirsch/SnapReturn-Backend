@@ -369,127 +369,128 @@ async function fetchBestMarketPrice(
           matchedProductId: null,
         };
       }
+    }
 
 
-      // Phase 2: Make the secondary call using the product_id to pull
-      // comprehensive offers
-      console.log(
-          `Phase 2: Querying DataForSEO with product_id: ${extractedProductId}`,
-      );
-      const productPostResponse = await axios.post(
-          "https://api.dataforseo.com/v3/merchant/google/sellers/task_post",
-          [{
-            product_id: extractedProductId,
-            location_code: 2840,
-            language_code: "en",
-            depth: 40,
-          }], {
+    // Phase 2: Make the secondary call using the product_id to pull
+    // comprehensive offers
+    console.log(
+        `Phase 2: Querying DataForSEO with product_id: ${extractedProductId}`,
+    );
+    const productPostResponse = await axios.post(
+        "https://api.dataforseo.com/v3/merchant/google/sellers/task_post",
+        [{
+          product_id: extractedProductId,
+          location_code: 2840,
+          language_code: "en",
+          depth: 40,
+        }], {
+          auth,
+        },
+    );
+
+    const productTaskId = productPostResponse.data.tasks[0].id;
+
+    let attemptsP2 = 0;
+    const maxAttemptsP2 = 7;
+    let delayP2 = 4000;
+    let taskCompletedP2 = false;
+    let taskResultP2 = null;
+
+    while (attemptsP2 < maxAttemptsP2 && !taskCompletedP2) {
+      await new Promise((resolve) => setTimeout(resolve, delayP2));
+      const getResponse = await axios.get(
+          "https://api.dataforseo.com/v3/merchant/google/" +
+        `sellers/task_get/advanced/${productTaskId}`, {
             auth,
           },
       );
 
-      const productTaskId = productPostResponse.data.tasks[0].id;
-
-      let attemptsP2 = 0;
-      const maxAttemptsP2 = 7;
-      let delayP2 = 4000;
-      let taskCompletedP2 = false;
-      let taskResultP2 = null;
-
-      while (attemptsP2 < maxAttemptsP2 && !taskCompletedP2) {
-        await new Promise((resolve) => setTimeout(resolve, delayP2));
-        const getResponse = await axios.get(
-            "https://api.dataforseo.com/v3/merchant/google/" +
-        `sellers/task_get/advanced/${productTaskId}`, {
-              auth,
-            },
-        );
-
-        const taskObj = getResponse.data && getResponse.data.tasks &&
+      const taskObj = getResponse.data && getResponse.data.tasks &&
             getResponse.data.tasks[0];
-        if (taskObj && taskObj.status_code === 20000 && taskObj.result &&
+      if (taskObj && taskObj.status_code === 20000 && taskObj.result &&
             taskObj.result.length > 0) {
-          taskCompletedP2 = true;
-          taskResultP2 = taskObj.result;
-          break;
-        }
-
-        attemptsP2++;
-        delayP2 *= 1.5;
+        taskCompletedP2 = true;
+        taskResultP2 = taskObj.result;
+        break;
       }
 
-      if (taskCompletedP2 && taskResultP2) {
-        const items = taskResultP2[0].items;
+      attemptsP2++;
+      delayP2 *= 1.5;
+    }
 
-        const validListings = items.filter((item) => {
-          const sellerName = item.seller_name || "";
-          const lowerSeller = sellerName.toLowerCase();
+    if (taskCompletedP2 && taskResultP2) {
+      const items = taskResultP2[0].items;
 
-          const isBlacklisted =
+      const validListings = items.filter((item) => {
+        const sellerName = item.seller_name || "";
+        const lowerSeller = sellerName.toLowerCase();
+
+        const isBlacklisted =
             BLACKLISTED_RETAILERS.some((blacklisted) =>
               lowerSeller.includes(blacklisted),
             );
-          if (isBlacklisted) return false;
+        if (isBlacklisted) return false;
 
-          const isMarketplaceThirdParty =
+        const isMarketplaceThirdParty =
             lowerSeller.includes(" - ");
-          const isFirstParty = !isMarketplaceThirdParty;
-          const title = (taskResultP2[0].title || "").toLowerCase();
-          const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
-            title.includes(term.toLowerCase()),
+        const isFirstParty = !isMarketplaceThirdParty;
+        const title = (taskResultP2[0].title || "").toLowerCase();
+        const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
+          title.includes(term.toLowerCase()),
+        );
+
+        return isFirstParty && isNotRefurbished && item.total_price &&
+            item.url;
+      });
+
+      if (validListings.length > 0) {
+        validListings.sort((a, b) => {
+          const aSeller = (a.seller_name || "").toLowerCase();
+          const bSeller = (b.seller_name || "").toLowerCase();
+
+          const aIsTrusted = TRUSTED_RETAILERS.some(
+              (r) => aSeller.includes(r.toLowerCase()),
+          );
+          const bIsTrusted = TRUSTED_RETAILERS.some(
+              (r) => bSeller.includes(r.toLowerCase()),
           );
 
-          return isFirstParty && isNotRefurbished && item.total_price &&
-            item.url;
-        });
+          if (aIsTrusted && !bIsTrusted) return -1;
+          if (!aIsTrusted && bIsTrusted) return 1;
 
-        if (validListings.length > 0) {
-          validListings.sort((a, b) => {
-            const aSeller = (a.seller_name || "").toLowerCase();
-            const bSeller = (b.seller_name || "").toLowerCase();
-
-            const aIsTrusted = TRUSTED_RETAILERS.some(
-                (r) => aSeller.includes(r.toLowerCase()),
-            );
-            const bIsTrusted = TRUSTED_RETAILERS.some(
-                (r) => bSeller.includes(r.toLowerCase()),
-            );
-
-            if (aIsTrusted && !bIsTrusted) return -1;
-            if (!aIsTrusted && bIsTrusted) return 1;
-
-            if (a.total_price !== b.total_price) {
-              return a.total_price - b.total_price;
-            }
-
-            //            const aRating = a.rating.votes_count || 0;
-            //            const bRating = b.rating.votes_count || 0;
-            //            return bRating - aRating;
-          });
-
-
-          console.log("items found from phase 2");
-          const uniqueRetailersMap = new Map();
-          for (const listing of items) {
-            const sellerKey = listing.seller_name.toLowerCase();
-            if (!uniqueRetailersMap.has(sellerKey)) {
-              uniqueRetailersMap.set(sellerKey, listing);
-            }
+          if (a.total_price !== b.total_price) {
+            return a.total_price - b.total_price;
           }
 
-          const topListings = Array.from(
-              uniqueRetailersMap.values()).slice(0, 3);
+          //            const aRating = a.rating.votes_count || 0;
+          //            const bRating = b.rating.votes_count || 0;
+          //            return bRating - aRating;
+        });
 
-          const orderedTopListings =
+
+        console.log("items found from phase 2");
+        const uniqueRetailersMap = new Map();
+        for (const listing of items) {
+          const sellerKey = listing.seller_name.toLowerCase();
+          if (!uniqueRetailersMap.has(sellerKey)) {
+            uniqueRetailersMap.set(sellerKey, listing);
+          }
+        }
+
+        const topListings = Array.from(
+            uniqueRetailersMap.values()).slice(0, 3);
+
+        const orderedTopListings =
             topListings.sort((a, b) => a.total_price - b.total_price);
 
-          return {
-            topOffers: orderedTopListings,
-            matchedProductId: extractedProductId,
-          };
-        }
+        return {
+          topOffers: orderedTopListings,
+          matchedProductId: extractedProductId,
+        };
       }
     }
+
     return {
       topOffers: [],
       matchedProductId: null,
