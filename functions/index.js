@@ -425,7 +425,7 @@ async function fetchBestMarketPrice(
       const validListings = items.filter((item) => {
         const sellerName = item.seller_name || "";
         const lowerSeller = sellerName.toLowerCase();
-
+        console.log(`Checking seller: ${lowerSeller}`);
         const isBlacklisted =
             BLACKLISTED_RETAILERS.some((blacklisted) =>
               lowerSeller.includes(blacklisted),
@@ -434,13 +434,16 @@ async function fetchBestMarketPrice(
 
         const isMarketplaceThirdParty =
             lowerSeller.includes(" - ");
+        console.log(`Checking marketplace: ${lowerSeller} =
+            ${isMarketplaceThirdParty}`);
         const isFirstParty = !isMarketplaceThirdParty;
+        console.log(`Checking first party: ${lowerSeller} = ${isFirstParty}`);
         const title = (taskResultP2[0].title || "").toLowerCase();
         const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
           title.includes(term.toLowerCase()),
         );
 
-        return isFirstParty && isNotRefurbished && item.total_price &&
+        return isFirstParty && isNotRefurbished && item.base_price &&
             item.url;
       });
 
@@ -459,8 +462,8 @@ async function fetchBestMarketPrice(
           if (aIsTrusted && !bIsTrusted) return -1;
           if (!aIsTrusted && bIsTrusted) return 1;
 
-          if (a.total_price !== b.total_price) {
-            return a.total_price - b.total_price;
+          if (a.base_price !== b.base_price) {
+            return a.base_price - b.base_price;
           }
 
           //            const aRating = a.rating.votes_count || 0;
@@ -482,7 +485,7 @@ async function fetchBestMarketPrice(
             uniqueRetailersMap.values()).slice(0, 3);
 
         const orderedTopListings =
-            topListings.sort((a, b) => a.total_price - b.total_price);
+            topListings.sort((a, b) => a.base_price - b.base_price);
 
         return {
           topOffers: orderedTopListings,
@@ -737,7 +740,7 @@ async function fetchWishlistLowestPrices(
           title.includes(term.toLowerCase()),
         );
 
-        return isFirstParty && isNotRefurbished && item.total_price &&
+        return isFirstParty && isNotRefurbished && item.base_price &&
           item.url;
       });
 
@@ -756,8 +759,8 @@ async function fetchWishlistLowestPrices(
           if (aIsTrusted && !bIsTrusted) return -1;
           if (!aIsTrusted && bIsTrusted) return 1;
 
-          if (a.total_price !== b.total_price) {
-            return a.total_price - b.total_price;
+          if (a.base_price !== b.base_price) {
+            return a.base_price - b.base_price;
           }
         });
 
@@ -774,7 +777,7 @@ async function fetchWishlistLowestPrices(
             uniqueRetailersMap.values()).slice(0, 5);
 
         const orderedTopListings =
-          topListings.sort((a, b) => a.total_price - b.total_price);
+          topListings.sort((a, b) => a.base_price - b.base_price);
 
         return {
           topOffers: orderedTopListings,
@@ -1278,7 +1281,7 @@ exports.searchProductsWithDataForSeo = onCall({
         productId: productId,
         title: item.title || query,
         imageUrl: imageUrl,
-        price: item.price || item.total_price || item.base_price || null,
+        price: item.price || item.base_price || item.total_price || null,
         merchant: merchant || "Retailer",
         seller: item.seller || merchant || "Retailer",
       });
