@@ -1035,6 +1035,8 @@ exports.processUserWishlistPrices = onTaskDispatched({
   }
 
   console.log(`Processing wishlist items for user ${userId}`);
+  const today = new Date().toISOString().split("T")[0];
+  const todayMs = new Date(today).getTime();
 
   // Process items serially to protect DataForSEO rate limits
   for (const itemDoc of wishlistSnapshot.docs) {
@@ -1043,6 +1045,34 @@ exports.processUserWishlistPrices = onTaskDispatched({
     const brand = itemData.brand;
 
     if (!itemName) continue;
+
+    // Check when prices were last checked (date-only comparison)
+    const lastCheckRaw =
+      itemData.pricesCheckedAt || itemData.lastPriceCheckDate;
+    let daysSinceLastCheck = Infinity;
+    if (lastCheckRaw) {
+      let lastCheckDateStr = "";
+      if (typeof lastCheckRaw.toDate === "function") {
+        lastCheckDateStr = lastCheckRaw
+            .toDate().toISOString().split("T")[0];
+      } else {
+        lastCheckDateStr = String(lastCheckRaw).split("T")[0];
+      }
+      const lastCheckMs = new Date(lastCheckDateStr).getTime();
+      if (!isNaN(lastCheckMs) && !isNaN(todayMs)) {
+        daysSinceLastCheck = Math.round(
+            (todayMs - lastCheckMs) / (1000 * 60 * 60 * 24),
+        );
+      }
+    }
+
+    if (daysSinceLastCheck < 3) {
+      console.log(
+          `Skipping wishlist price check for "${itemName}": ` +
+          `checked ${daysSinceLastCheck} day(s) ago (checks every 3 days).`,
+      );
+      continue;
+    }
 
     const searchQuery = brand ? `${brand} ${itemName}` : itemName;
     console.log(`Checking wishlist prices for item: "${searchQuery}"`);
@@ -1055,24 +1085,30 @@ exports.processUserWishlistPrices = onTaskDispatched({
       const top5UniqueOffers = result.topOffers;
       const resolvedProductId = result.matchedProductId;
 
+      const updatePayload = {
+        pricesCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+        lastPriceCheckDate: today,
+      };
+
       if (top5UniqueOffers && top5UniqueOffers.length > 0) {
-        await itemDoc.ref.update({
-          topPrices: top5UniqueOffers,
-          productId: resolvedProductId,
-          pricesCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
-        });
-        console.log(`Updated wishlist item ${itemDoc.id} with
-            ${top5UniqueOffers.length} offers.`);
+        updatePayload.topPrices = top5UniqueOffers;
+        if (resolvedProductId) {
+          updatePayload.productId = resolvedProductId;
+        }
+        console.log(`Updated wishlist item ${itemDoc.id} with ` +
+            `${top5UniqueOffers.length} offers.`);
       } else {
-        console.log(`No valid market listings found for
-            wishlist item: ${searchQuery}`);
+        console.log(`No valid market listings found for ` +
+            `wishlist item: ${searchQuery}`);
       }
+
+      await itemDoc.ref.update(updatePayload);
 
       // 2.5-second buffer between each wishlist item fetch
       await new Promise((resolve) => setTimeout(resolve, 2500));
     } catch (itemError) {
-      console.error(`Failed to check prices for
-        wishlist item ${itemDoc.id}:`, itemError);
+      console.error(`Failed to check prices for ` +
+        `wishlist item ${itemDoc.id}:`, itemError);
     }
   }
 
