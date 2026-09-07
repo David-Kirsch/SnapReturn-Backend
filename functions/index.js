@@ -37,8 +37,8 @@ setGlobalOptions({
  */
 async function fetchStockImageFromDataForSEO(keyword) {
   const auth = {
-    username: "*******",
-    password: "*******",
+    username: "*********",
+    password: "*********",
   };
 
   try {
@@ -239,8 +239,8 @@ async function fetchBestMarketPrice(
     keyword, purchasePrice, merchantName, productId, blacklistedProductIds,
 ) {
   const auth = {
-    username: "*******",
-    password: "*******",
+    username: "*********",
+    password: "*********",
   };
 
   let extractedProductId = productId;
@@ -576,8 +576,8 @@ async function fetchWishlistLowestPrices(
     keyword, productId, blacklistedProductIds,
 ) {
   const auth = {
-    username: "*******",
-    password: "*******",
+    username: "*********",
+    password: "*********",
   };
 
   let extractedProductId = productId;
@@ -863,7 +863,6 @@ exports.processUserPrices = onTaskDispatched({
       returnDeadline && today <= returnDeadline && !returned;
 
     if (isWithinReturnWindow && searchKeyword && purchasePrice) {
-
       const result = await
       fetchBestMarketPrice(
           searchKeyword, purchasePrice, merchantName,
@@ -1175,14 +1174,32 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
         "Must be authenticated");
   }
   const {itemName, brandOrMerchant, category} = request.data;
-  const promptText = `Search for official US manufacturer
-  warranty for: Item "${itemName}", Brand/Merchant "${brandOrMerchant}",
+  const promptText = `Search for official US manufacturer warranty for:
+  Item "${itemName}", Brand/Merchant "${brandOrMerchant}",
   Category "${category}".
-  CRITICAL REQUIREMENT: ALWAYS return contact information in the response.
-  Provide a support telephone number, email, or at the absolute minimum
-  the official manufacturer support website URL for filing claims
-  in "claim_url" and "support_phone".
-  Return ONLY valid JSON matching detailed warranty schema.`;
+  CRITICAL REQUIREMENTS:
+  1. ALWAYS return contact information, support URL in "claim_url", and support
+    phone in "support_phone".
+  2. Do not assign warranties to consumable household goods,
+     groceries, cleaning supplies (e.g., dish soap, laundry detergent),
+     or personal care items (e.g., toothpaste, mouthwash), or live
+     goods such as plants, flowers, and greenery. For these items,
+     set "warranty_months" to 0 and "warranty_type" to "None".
+  3. Return ONLY valid JSON matching this exact schema (no markdown,
+     no backticks, just raw JSON):
+  {
+    "warranty_months": 12,
+    "warranty_type": "Manufacturer",
+    "brand": "${brandOrMerchant}",
+    "provider_name": "${brandOrMerchant}",
+    "claim_url": "https://...",
+    "support_phone": "1-800-...",
+    "requirements": ["Original Receipt", "Serial Number"],
+    "claim_steps": ["Step 1...", "Step 2..."],
+    "covered_summary": "Hardware defects, manufacturing flaws, parts & labor.",
+    "exclusions_summary": "Accidental damage, misuse, normal wear.",
+    "confidence": "high"
+  }`;
   const result = await model.generateContent(promptText);
   return {text: result.response.text()};
 });
@@ -1202,8 +1219,8 @@ exports.searchProductsWithDataForSeo = onCall({
     "${searchQuery}", merchant: "${merchant}"`);
 
   const auth = {
-    username: "*******",
-    password: "*******",
+    username: "*********",
+    password: "*********",
   };
 
   try {
