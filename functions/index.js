@@ -425,7 +425,6 @@ async function fetchBestMarketPrice(
       const validListings = items.filter((item) => {
         const sellerName = item.seller_name || "";
         const lowerSeller = sellerName.toLowerCase();
-        console.log(`Checking seller: ${lowerSeller}`);
         const isBlacklisted =
             BLACKLISTED_RETAILERS.some((blacklisted) =>
               lowerSeller.includes(blacklisted),
@@ -434,10 +433,7 @@ async function fetchBestMarketPrice(
 
         const isMarketplaceThirdParty =
             lowerSeller.includes(" - ");
-        console.log(`Checking marketplace: ${lowerSeller} =
-            ${isMarketplaceThirdParty}`);
         const isFirstParty = !isMarketplaceThirdParty;
-        console.log(`Checking first party: ${lowerSeller} = ${isFirstParty}`);
         const title = (taskResultP2[0].title || "").toLowerCase();
         const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
           title.includes(term.toLowerCase()),
@@ -867,8 +863,51 @@ exports.processUserPrices = onTaskDispatched({
       returnDeadline && today <= returnDeadline && !returned;
 
     if (isWithinReturnWindow && searchKeyword && purchasePrice) {
-      console.log(`Checking price for active return
-       window item: ${searchKeyword}`);
+      // Ensure date-only string (YYYY-MM-DD) so time does not skew calculations
+      const returnDeadlineDateStr = String(returnDeadline).split("T")[0];
+      const deadlineMs = new Date(returnDeadlineDateStr).getTime();
+      const todayMs = new Date(today).getTime();
+      const daysRemaining = Math.round(
+          (deadlineMs - todayMs) / (1000 * 60 * 60 * 24),
+      );
+
+      // Determine if item is within 7 days of the return window deadline
+      const isWithin7DaysOfDeadline = daysRemaining <= 7;
+
+      // Calculate days since price was last checked (date-only comparison)
+      let daysSinceLastCheck = Infinity;
+      if (item.lastPriceCheckDate) {
+        let lastCheckDateStr = "";
+        if (typeof item.lastPriceCheckDate.toDate === "function") {
+          lastCheckDateStr = item.lastPriceCheckDate
+              .toDate().toISOString().split("T")[0];
+        } else {
+          lastCheckDateStr = String(item.lastPriceCheckDate).split("T")[0];
+        }
+        const lastCheckMs = new Date(lastCheckDateStr).getTime();
+        if (!isNaN(lastCheckMs) && !isNaN(todayMs)) {
+          daysSinceLastCheck = Math.round(
+              (todayMs - lastCheckMs) / (1000 * 60 * 60 * 24),
+          );
+        }
+      }
+
+      // Check daily if within 7 days of deadline; otherwise check every 2 days.
+      const shouldCheck = isWithin7DaysOfDeadline || daysSinceLastCheck >= 2;
+
+      if (!shouldCheck) {
+        console.log(
+            `Skipping price check for "${searchKeyword}": outside 7-day ` +
+            `return window (${daysRemaining} days remaining) and ` +
+            `checked ${daysSinceLastCheck} day(s) ago.`,
+        );
+        continue;
+      }
+
+      console.log(
+          `Checking price for item: "${searchKeyword}" ` +
+          `(${daysRemaining} days remaining in return window)`,
+      );
 
       const result = await
       fetchBestMarketPrice(
@@ -885,6 +924,12 @@ exports.processUserPrices = onTaskDispatched({
 
       console.log(`Retrieved ${topListings ? topListings.length : 0}
        listings for ${searchKeyword}`);
+
+      // Always update lastPriceCheckDate and productId if extracted
+      itemsArray[itemIndex].lastPriceCheckDate = today;
+      if (extractedProductId) {
+        itemsArray[itemIndex].productId = extractedProductId;
+      }
 
       const bestListing = topListings && topListings.length > 0 ?
         topListings[0] : null;
@@ -909,12 +954,6 @@ exports.processUserPrices = onTaskDispatched({
 
           itemsArray[itemIndex].lastAlertedPrice = bestListing.base_price;
 
-          // Save updates back immediately for this receipt document
-          itemsArray[itemIndex].productId = extractedProductId;
-          await receiptRef.update({
-            items: itemsArray,
-          });
-
           // Track this drop for the single summary notification later
           droppedItemsSummary.push({
             searchKeyword,
@@ -923,6 +962,11 @@ exports.processUserPrices = onTaskDispatched({
           });
         }
       }
+
+      // Save updates back immediately for this receipt document
+      await receiptRef.update({
+        items: itemsArray,
+      });
     }
   }
 
@@ -935,8 +979,8 @@ exports.processUserPrices = onTaskDispatched({
       notificationBody =
       `Found ${drop.searchKeyword} for $${drop.price} at ${drop.merchant}!`;
     } else {
-      notificationBody = `${droppedItemsSummary.length} of your
-        tracked items have dropped in price! Tap to view savings.`;
+      notificationBody = `${droppedItemsSummary.length} of your tracked ` +
+        `items have dropped in price! Tap to view savings.`;
     }
 
     const message = {
