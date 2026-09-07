@@ -932,8 +932,8 @@ exports.processUserPrices = onTaskDispatched({
 
     if (droppedItemsSummary.length === 1) {
       const drop = droppedItemsSummary[0];
-      notificationBody = `Found ${drop.searchKeyword} for
-        $${drop.price} at ${drop.merchant}!`;
+      notificationBody =
+      `Found ${drop.searchKeyword} for $${drop.price} at ${drop.merchant}!`;
     } else {
       notificationBody = `${droppedItemsSummary.length} of your
         tracked items have dropped in price! Tap to view savings.`;
