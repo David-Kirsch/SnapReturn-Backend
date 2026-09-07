@@ -425,7 +425,6 @@ async function fetchBestMarketPrice(
       const validListings = items.filter((item) => {
         const sellerName = item.seller_name || "";
         const lowerSeller = sellerName.toLowerCase();
-        console.log(`Checking seller: ${lowerSeller}`);
         const isBlacklisted =
             BLACKLISTED_RETAILERS.some((blacklisted) =>
               lowerSeller.includes(blacklisted),
@@ -434,10 +433,7 @@ async function fetchBestMarketPrice(
 
         const isMarketplaceThirdParty =
             lowerSeller.includes(" - ");
-        console.log(`Checking marketplace: ${lowerSeller} =
-            ${isMarketplaceThirdParty}`);
         const isFirstParty = !isMarketplaceThirdParty;
-        console.log(`Checking first party: ${lowerSeller} = ${isFirstParty}`);
         const title = (taskResultP2[0].title || "").toLowerCase();
         const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
           title.includes(term.toLowerCase()),
@@ -867,8 +863,6 @@ exports.processUserPrices = onTaskDispatched({
       returnDeadline && today <= returnDeadline && !returned;
 
     if (isWithinReturnWindow && searchKeyword && purchasePrice) {
-      console.log(`Checking price for active return
-       window item: ${searchKeyword}`);
 
       const result = await
       fetchBestMarketPrice(
@@ -935,8 +929,8 @@ exports.processUserPrices = onTaskDispatched({
       notificationBody =
       `Found ${drop.searchKeyword} for $${drop.price} at ${drop.merchant}!`;
     } else {
-      notificationBody = `${droppedItemsSummary.length} of your
-        tracked items have dropped in price! Tap to view savings.`;
+      notificationBody = `${droppedItemsSummary.length} of your ` +
+        `tracked items have dropped in price! Tap to view savings.`;
     }
 
     const message = {
