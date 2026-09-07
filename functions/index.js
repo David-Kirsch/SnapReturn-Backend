@@ -863,51 +863,6 @@ exports.processUserPrices = onTaskDispatched({
       returnDeadline && today <= returnDeadline && !returned;
 
     if (isWithinReturnWindow && searchKeyword && purchasePrice) {
-      // Ensure date-only string (YYYY-MM-DD) so time does not skew calculations
-      const returnDeadlineDateStr = String(returnDeadline).split("T")[0];
-      const deadlineMs = new Date(returnDeadlineDateStr).getTime();
-      const todayMs = new Date(today).getTime();
-      const daysRemaining = Math.round(
-          (deadlineMs - todayMs) / (1000 * 60 * 60 * 24),
-      );
-
-      // Determine if item is within 7 days of the return window deadline
-      const isWithin7DaysOfDeadline = daysRemaining <= 7;
-
-      // Calculate days since price was last checked (date-only comparison)
-      let daysSinceLastCheck = Infinity;
-      if (item.lastPriceCheckDate) {
-        let lastCheckDateStr = "";
-        if (typeof item.lastPriceCheckDate.toDate === "function") {
-          lastCheckDateStr = item.lastPriceCheckDate
-              .toDate().toISOString().split("T")[0];
-        } else {
-          lastCheckDateStr = String(item.lastPriceCheckDate).split("T")[0];
-        }
-        const lastCheckMs = new Date(lastCheckDateStr).getTime();
-        if (!isNaN(lastCheckMs) && !isNaN(todayMs)) {
-          daysSinceLastCheck = Math.round(
-              (todayMs - lastCheckMs) / (1000 * 60 * 60 * 24),
-          );
-        }
-      }
-
-      // Check daily if within 7 days of deadline; otherwise check every 2 days.
-      const shouldCheck = isWithin7DaysOfDeadline || daysSinceLastCheck >= 2;
-
-      if (!shouldCheck) {
-        console.log(
-            `Skipping price check for "${searchKeyword}": outside 7-day ` +
-            `return window (${daysRemaining} days remaining) and ` +
-            `checked ${daysSinceLastCheck} day(s) ago.`,
-        );
-        continue;
-      }
-
-      console.log(
-          `Checking price for item: "${searchKeyword}" ` +
-          `(${daysRemaining} days remaining in return window)`,
-      );
 
       const result = await
       fetchBestMarketPrice(
@@ -924,12 +879,6 @@ exports.processUserPrices = onTaskDispatched({
 
       console.log(`Retrieved ${topListings ? topListings.length : 0}
        listings for ${searchKeyword}`);
-
-      // Always update lastPriceCheckDate and productId if extracted
-      itemsArray[itemIndex].lastPriceCheckDate = today;
-      if (extractedProductId) {
-        itemsArray[itemIndex].productId = extractedProductId;
-      }
 
       const bestListing = topListings && topListings.length > 0 ?
         topListings[0] : null;
@@ -954,6 +903,12 @@ exports.processUserPrices = onTaskDispatched({
 
           itemsArray[itemIndex].lastAlertedPrice = bestListing.base_price;
 
+          // Save updates back immediately for this receipt document
+          itemsArray[itemIndex].productId = extractedProductId;
+          await receiptRef.update({
+            items: itemsArray,
+          });
+
           // Track this drop for the single summary notification later
           droppedItemsSummary.push({
             searchKeyword,
@@ -962,11 +917,6 @@ exports.processUserPrices = onTaskDispatched({
           });
         }
       }
-
-      // Save updates back immediately for this receipt document
-      await receiptRef.update({
-        items: itemsArray,
-      });
     }
   }
 
@@ -979,8 +929,8 @@ exports.processUserPrices = onTaskDispatched({
       notificationBody =
       `Found ${drop.searchKeyword} for $${drop.price} at ${drop.merchant}!`;
     } else {
-      notificationBody = `${droppedItemsSummary.length} of your tracked ` +
-        `items have dropped in price! Tap to view savings.`;
+      notificationBody = `${droppedItemsSummary.length} of your ` +
+        `tracked items have dropped in price! Tap to view savings.`;
     }
 
     const message = {
@@ -1035,8 +985,6 @@ exports.processUserWishlistPrices = onTaskDispatched({
   }
 
   console.log(`Processing wishlist items for user ${userId}`);
-  const today = new Date().toISOString().split("T")[0];
-  const todayMs = new Date(today).getTime();
 
   // Process items serially to protect DataForSEO rate limits
   for (const itemDoc of wishlistSnapshot.docs) {
@@ -1045,34 +993,6 @@ exports.processUserWishlistPrices = onTaskDispatched({
     const brand = itemData.brand;
 
     if (!itemName) continue;
-
-    // Check when prices were last checked (date-only comparison)
-    const lastCheckRaw =
-      itemData.pricesCheckedAt || itemData.lastPriceCheckDate;
-    let daysSinceLastCheck = Infinity;
-    if (lastCheckRaw) {
-      let lastCheckDateStr = "";
-      if (typeof lastCheckRaw.toDate === "function") {
-        lastCheckDateStr = lastCheckRaw
-            .toDate().toISOString().split("T")[0];
-      } else {
-        lastCheckDateStr = String(lastCheckRaw).split("T")[0];
-      }
-      const lastCheckMs = new Date(lastCheckDateStr).getTime();
-      if (!isNaN(lastCheckMs) && !isNaN(todayMs)) {
-        daysSinceLastCheck = Math.round(
-            (todayMs - lastCheckMs) / (1000 * 60 * 60 * 24),
-        );
-      }
-    }
-
-    if (daysSinceLastCheck < 3) {
-      console.log(
-          `Skipping wishlist price check for "${itemName}": ` +
-          `checked ${daysSinceLastCheck} day(s) ago (checks every 3 days).`,
-      );
-      continue;
-    }
 
     const searchQuery = brand ? `${brand} ${itemName}` : itemName;
     console.log(`Checking wishlist prices for item: "${searchQuery}"`);
@@ -1085,30 +1005,24 @@ exports.processUserWishlistPrices = onTaskDispatched({
       const top5UniqueOffers = result.topOffers;
       const resolvedProductId = result.matchedProductId;
 
-      const updatePayload = {
-        pricesCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
-        lastPriceCheckDate: today,
-      };
-
       if (top5UniqueOffers && top5UniqueOffers.length > 0) {
-        updatePayload.topPrices = top5UniqueOffers;
-        if (resolvedProductId) {
-          updatePayload.productId = resolvedProductId;
-        }
-        console.log(`Updated wishlist item ${itemDoc.id} with ` +
-            `${top5UniqueOffers.length} offers.`);
+        await itemDoc.ref.update({
+          topPrices: top5UniqueOffers,
+          productId: resolvedProductId,
+          pricesCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        console.log(`Updated wishlist item ${itemDoc.id} with
+            ${top5UniqueOffers.length} offers.`);
       } else {
-        console.log(`No valid market listings found for ` +
-            `wishlist item: ${searchQuery}`);
+        console.log(`No valid market listings found for
+            wishlist item: ${searchQuery}`);
       }
-
-      await itemDoc.ref.update(updatePayload);
 
       // 2.5-second buffer between each wishlist item fetch
       await new Promise((resolve) => setTimeout(resolve, 2500));
     } catch (itemError) {
-      console.error(`Failed to check prices for ` +
-        `wishlist item ${itemDoc.id}:`, itemError);
+      console.error(`Failed to check prices for
+        wishlist item ${itemDoc.id}:`, itemError);
     }
   }
 
