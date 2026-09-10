@@ -30,25 +30,128 @@ setGlobalOptions({
   maxInstances: 10,
 });
 
+const DEFAULT_LOCATION_CODE = 2840;
+const DEFAULT_LANGUAGE_CODE = "en";
+
+const COUNTRY_CONFIGS = {
+  "AR": {locationCode: 2032, languageCode: "es-419", name: "Argentina"},
+  "AU": {locationCode: 2036, languageCode: "en", name: "Australia"},
+  "AT": {locationCode: 2040, languageCode: "de", name: "Austria"},
+  "BE": {locationCode: 2056, languageCode: "nl", name: "Belgium"},
+  "BR": {locationCode: 2076, languageCode: "pt-BR", name: "Brazil"},
+  "CA": {locationCode: 2124, languageCode: "en", name: "Canada"},
+  "CL": {locationCode: 2152, languageCode: "es-419", name: "Chile"},
+  "CO": {locationCode: 2170, languageCode: "es-419", name: "Colombia"},
+  "CZ": {locationCode: 2203, languageCode: "cs", name: "Czechia"},
+  "DK": {locationCode: 2208, languageCode: "da", name: "Denmark"},
+  "FI": {locationCode: 2246, languageCode: "fi", name: "Finland"},
+  "FR": {locationCode: 2250, languageCode: "fr", name: "France"},
+  "DE": {locationCode: 2276, languageCode: "de", name: "Germany"},
+  "GR": {locationCode: 2300, languageCode: "el", name: "Greece"},
+  "HU": {locationCode: 2348, languageCode: "hu", name: "Hungary"},
+  "IN": {locationCode: 2356, languageCode: "en", name: "India"},
+  "ID": {locationCode: 2360, languageCode: "id", name: "Indonesia"},
+  "IE": {locationCode: 2372, languageCode: "en", name: "Ireland"},
+  "IL": {locationCode: 2376, languageCode: "he", name: "Israel"},
+  "IT": {locationCode: 2380, languageCode: "it", name: "Italy"},
+  "JP": {locationCode: 2392, languageCode: "ja", name: "Japan"},
+  "KR": {locationCode: 2410, languageCode: "ko", name: "South Korea"},
+  "MY": {locationCode: 2458, languageCode: "ms", name: "Malaysia"},
+  "MX": {locationCode: 2484, languageCode: "es-419", name: "Mexico"},
+  "NL": {locationCode: 2528, languageCode: "nl", name: "Netherlands"},
+  "NZ": {locationCode: 2554, languageCode: "en", name: "New Zealand"},
+  "NO": {locationCode: 2578, languageCode: "no", name: "Norway"},
+  "PH": {locationCode: 2608, languageCode: "fil", name: "Philippines"},
+  "PL": {locationCode: 2616, languageCode: "pl", name: "Poland"},
+  "PT": {locationCode: 2620, languageCode: "pt-PT", name: "Portugal"},
+  "RO": {locationCode: 2642, languageCode: "ro", name: "Romania"},
+  "SA": {locationCode: 2682, languageCode: "ar", name: "Saudi Arabia"},
+  "SG": {locationCode: 2702, languageCode: "en", name: "Singapore"},
+  "SK": {locationCode: 2703, languageCode: "sk", name: "Slovakia"},
+  "VN": {locationCode: 2704, languageCode: "vi", name: "Vietnam"},
+  "ZA": {locationCode: 2710, languageCode: "en", name: "South Africa"},
+  "ES": {locationCode: 2724, languageCode: "es", name: "Spain"},
+  "SE": {locationCode: 2752, languageCode: "sv", name: "Sweden"},
+  "CH": {locationCode: 2756, languageCode: "de", name: "Switzerland"},
+  "TH": {locationCode: 2764, languageCode: "th", name: "Thailand"},
+  "AE": {locationCode: 2784, languageCode: "ar", name: "United Arab Emirates"},
+  "TR": {locationCode: 2792, languageCode: "tr", name: "Turkiye"},
+  "UA": {locationCode: 2804, languageCode: "uk", name: "Ukraine"},
+  "GB": {locationCode: 2826, languageCode: "en", name: "United Kingdom"},
+  "US": {locationCode: 2840, languageCode: "en", name: "United States"},
+};
+
+/**
+ * Resolves location_code and language_code for a given request / user ID.
+ * @param {Object} [requestData={}] - Request payload
+ * @param {?string} [userId=null] - User ID
+ * @return {Promise<{locationCode: number, languageCode: string}>} Resolved
+ */
+async function resolveUserLocationAndLanguage(requestData = {},
+    userId = null) {
+  let locationCode = requestData.location_code || requestData.locationCode;
+  let languageCode = requestData.language_code || requestData.languageCode;
+
+  if (locationCode && languageCode) {
+    return {
+      locationCode: Number(locationCode),
+      languageCode: String(languageCode),
+    };
+  }
+
+  if (userId) {
+    try {
+      const userDoc = await admin.firestore()
+          .collection("users").doc(userId).get();
+      if (userDoc.exists) {
+        const userData = userDoc.data() || {};
+        locationCode = locationCode || userData.locationCode;
+        languageCode = languageCode || userData.languageCode;
+
+        const iso = userData.countryIso ?
+          userData.countryIso.toUpperCase() : null;
+        if (!locationCode && iso && COUNTRY_CONFIGS[iso]) {
+          locationCode = COUNTRY_CONFIGS[iso].locationCode;
+          languageCode = languageCode || COUNTRY_CONFIGS[iso].languageCode;
+        }
+      }
+    } catch (err) {
+      console.error(`Error resolving location for user ${userId}:`, err);
+    }
+  }
+
+  return {
+    locationCode: Number(locationCode) || DEFAULT_LOCATION_CODE,
+    languageCode: String(languageCode) || DEFAULT_LANGUAGE_CODE,
+  };
+}
+
 /**
  * Fetches the stock image URL for a given product keyword from DataForSEO.
  * @param {string} keyword The product name to search for
+ * @param {number} [locationCode=2840] The location code for search
+ * @param {string} [languageCode="en"] The language code for search
  * @return {Promise<string|null>} The image URL or null if not found
  */
-async function fetchStockImageFromDataForSEO(keyword) {
+async function fetchStockImageFromDataForSEO(
+    keyword,
+    locationCode = DEFAULT_LOCATION_CODE,
+    languageCode = DEFAULT_LANGUAGE_CODE,
+) {
   const auth = {
-    username: "*********",
-    password: "*********",
+    username: "******",
+    password: "******",
   };
 
   try {
-    console.log("Searching DataForSEO for keyword:", keyword);
+    console.log("Searching DataForSEO for keyword:", keyword,
+        "location:", locationCode, "language:", languageCode);
     const postResponse = await axios.post(
         "https://api.dataforseo.com/v3/merchant/google/products/task_post",
         [{
           keyword: keyword,
-          location_code: 2840,
-          language_code: "en",
+          location_code: locationCode,
+          language_code: languageCode,
           depth: 40,
         }], {
           auth,
@@ -119,6 +222,10 @@ exports.fetchProductMetadataOnCreate = onDocumentCreated(
       const snap = event.data;
       if (!snap || !snap.exists) return;
 
+      const userId = event.params ? event.params.userId : null;
+      const {locationCode, languageCode} =
+        await resolveUserLocationAndLanguage({}, userId);
+
       const receiptData = snap.data() || {items: []};
       const items = receiptData.items || [];
       let updated = false;
@@ -130,7 +237,9 @@ exports.fetchProductMetadataOnCreate = onDocumentCreated(
           console.log(
               `Fetching initial stock image for keyword: ${searchKeyword}`,
           );
-          const imageUrl = await fetchStockImageFromDataForSEO(searchKeyword);
+          const imageUrl = await fetchStockImageFromDataForSEO(
+              searchKeyword, locationCode, languageCode,
+          );
           if (imageUrl) {
             items[i].stockImageUrl = imageUrl;
             updated = true;
@@ -232,15 +341,18 @@ const EXCLUDED_TERMS = [
  * or null if not yet resolved.
  * @param {Array<string>} blacklistedProductIds - Any product IDs that
  * were incorrectly matched.
+ * @param {number} [locationCode=2840] - The location code for search.
+ * @param {string} [languageCode="en"] - The language code for search.
  * @return {Promise<{topOffers: Array, matchedProductId: ?string}>} An object
  * containing the top unique listings and the resolved product ID.
  */
 async function fetchBestMarketPrice(
     keyword, purchasePrice, merchantName, productId, blacklistedProductIds,
+    locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
   const auth = {
-    username: "*********",
-    password: "*********",
+    username: "******",
+    password: "******",
   };
 
   let extractedProductId = productId;
@@ -257,8 +369,8 @@ async function fetchBestMarketPrice(
           "https://api.dataforseo.com/v3/merchant/google/products/task_post",
           [{
             keyword: targetedQuery,
-            location_code: 2840,
-            language_code: "en",
+            location_code: locationCode,
+            language_code: languageCode,
             depth: 40,
           }], {
             auth,
@@ -381,8 +493,8 @@ async function fetchBestMarketPrice(
         "https://api.dataforseo.com/v3/merchant/google/sellers/task_post",
         [{
           product_id: extractedProductId,
-          location_code: 2840,
-          language_code: "en",
+          location_code: locationCode,
+          language_code: languageCode,
           depth: 40,
         }], {
           auth,
@@ -569,15 +681,18 @@ exports.checkWishlistPricesDaily = onSchedule({
  * or null if not yet resolved.
  * @param {Array<string>} blacklistedProductIds - Any product IDs that
  * were incorrectly matched.
+ * @param {number} [locationCode=2840] - The location code for search.
+ * @param {string} [languageCode="en"] - The language code for search.
  * @return {Promise<{topOffers: Array, matchedProductId: ?string}>}
  * An object containing the top unique listings and the resolved product ID.
  */
 async function fetchWishlistLowestPrices(
     keyword, productId, blacklistedProductIds,
+    locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
   const auth = {
-    username: "*********",
-    password: "*********",
+    username: "******",
+    password: "******",
   };
 
   let extractedProductId = productId;
@@ -591,8 +706,8 @@ async function fetchWishlistLowestPrices(
           "https://api.dataforseo.com/v3/merchant/google/products/task_post",
           [{
             keyword: keyword,
-            location_code: 2840,
-            language_code: "en",
+            location_code: locationCode,
+            language_code: languageCode,
             depth: 40,
           }], {
             auth,
@@ -678,8 +793,8 @@ async function fetchWishlistLowestPrices(
         "https://api.dataforseo.com/v3/merchant/google/sellers/task_post",
         [{
           product_id: extractedProductId,
-          location_code: 2840,
-          language_code: "en",
+          location_code: locationCode,
+          language_code: languageCode,
           depth: 40,
         }], {
           auth,
@@ -816,6 +931,8 @@ exports.processUserPrices = onTaskDispatched({
 
   const userData = userDoc.data();
   const userFcmToken = userData.fcmToken;
+  const {locationCode, languageCode} =
+    await resolveUserLocationAndLanguage({}, userId);
 
   const receiptsSnapshot = await
   db.collection(`users/${userId}/receipts`).get();
@@ -867,6 +984,7 @@ exports.processUserPrices = onTaskDispatched({
       fetchBestMarketPrice(
           searchKeyword, purchasePrice, merchantName,
           productId, blacklistedProductIds,
+          locationCode, languageCode,
       );
 
       const topListings = result.topOffers;
@@ -976,6 +1094,9 @@ exports.processUserWishlistPrices = onTaskDispatched({
   const userDoc = await db.collection("users").doc(userId).get();
   if (!userDoc.exists) return;
 
+  const {locationCode, languageCode} =
+    await resolveUserLocationAndLanguage({}, userId);
+
   const wishlistSnapshot = await
   db.collection(`users/${userId}/wishlist`).get();
   if (wishlistSnapshot.empty) {
@@ -999,7 +1120,8 @@ exports.processUserWishlistPrices = onTaskDispatched({
     try {
       const result = await
       fetchWishlistLowestPrices(searchQuery,
-          itemData.productId, itemData.blacklistedProductIds || []);
+          itemData.productId, itemData.blacklistedProductIds || [],
+          locationCode, languageCode);
 
       const top5UniqueOffers = result.topOffers;
       const resolvedProductId = result.matchedProductId;
@@ -1213,14 +1335,19 @@ exports.searchProductsWithDataForSeo = onCall({
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Must be authenticated.");
   }
+  const userId = request.auth.uid;
   const {query, merchant, brand} = request.data;
+  const {locationCode, languageCode} =
+    await resolveUserLocationAndLanguage(request.data, userId);
+
   const searchQuery = brand ? `${brand} ${query}` : query;
-  console.log(`searchProductsWithDataForSeo query:
-    "${searchQuery}", merchant: "${merchant}"`);
+  console.log(`searchProductsWithDataForSeo query: "${searchQuery}", ` +
+    `merchant: "${merchant}", location_code: ${locationCode}, ` +
+    `language_code: ${languageCode}`);
 
   const auth = {
-    username: "*********",
-    password: "*********",
+    username: "******",
+    password: "******",
   };
 
   try {
@@ -1228,8 +1355,8 @@ exports.searchProductsWithDataForSeo = onCall({
         "https://api.dataforseo.com/v3/merchant/google/products/task_post",
         [{
           keyword: searchQuery,
-          location_code: 2840,
-          language_code: "en",
+          location_code: locationCode,
+          language_code: languageCode,
           depth: 40,
         }], {auth},
     );
