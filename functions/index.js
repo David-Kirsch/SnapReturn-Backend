@@ -163,8 +163,8 @@ async function fetchStockImageFromDataForSEO(
     console.log("DataForSEO Task ID created:", taskId);
 
     let attempts = 0;
-    const maxAttempts = 7;
-    let delay = 4000;
+    const maxAttempts = 10;
+    let delay = 3000;
     let taskCompleted = false;
     let taskResult = null;
 
@@ -189,7 +189,8 @@ async function fetchStockImageFromDataForSEO(
       }
 
       attempts++;
-      delay *= 1.5;
+      // Increase by 1.5x, cap max delay at 10 seconds
+      delay = Math.min(delay * 1.5, 10000);
     }
 
     if (taskCompleted && taskResult) {
@@ -1330,7 +1331,7 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
 exports.searchProductsWithDataForSeo = onCall({
   cors: true,
   maxInstances: 10,
-  timeoutSeconds: 60,
+  timeoutSeconds: 90,
   memory: "512MiB",
 }, async (request) => {
   if (!request.auth) {
@@ -1367,8 +1368,8 @@ exports.searchProductsWithDataForSeo = onCall({
     console.log(`DataForSEO products task created: ${taskId}`);
 
     let attempts = 0;
-    const maxAttempts = 7;
-    let delay = 4000;
+    const maxAttempts = 10;
+    let delay = 3000;
     let taskCompleted = false;
     let taskResult = null;
 
@@ -1391,7 +1392,8 @@ exports.searchProductsWithDataForSeo = onCall({
       }
 
       attempts++;
-      delay *= 1.5;
+      // Increase by 1.5x, cap max delay at 10 seconds
+      delay = Math.min(delay * 1.5, 10000);
     }
 
     if (!taskCompleted || !taskResult) {
