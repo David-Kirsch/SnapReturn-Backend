@@ -153,6 +153,7 @@ async function fetchStockImageFromDataForSEO(
           location_code: locationCode,
           language_code: languageCode,
           depth: 40,
+          priority: 2,
         }], {
           auth,
         },
@@ -1358,6 +1359,7 @@ exports.searchProductsWithDataForSeo = onCall({
           location_code: locationCode,
           language_code: languageCode,
           depth: 40,
+          priority: 2,
         }], {auth},
     );
 
