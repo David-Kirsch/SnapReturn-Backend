@@ -1078,6 +1078,21 @@ exports.processUserPrices = onTaskDispatched({
               itemsArray[itemIndex].stockImageUrl ||
               "";
 
+            if (freshItems[itemIndex].priceTrackingUntil ||
+                itemsArray[itemIndex].priceTrackingUntil) {
+              freshItems[itemIndex].priceTrackingUntil =
+                freshItems[itemIndex].priceTrackingUntil ||
+                itemsArray[itemIndex].priceTrackingUntil;
+            }
+
+            if (freshItems[itemIndex].priceTrackingActive !== undefined ||
+                itemsArray[itemIndex].priceTrackingActive !== undefined) {
+              freshItems[itemIndex].priceTrackingActive =
+                freshItems[itemIndex].priceTrackingActive !== undefined ?
+                  freshItems[itemIndex].priceTrackingActive :
+                  itemsArray[itemIndex].priceTrackingActive;
+            }
+
             await receiptRef.update({
               items: freshItems,
               updatedAt: Date.now(),
@@ -1595,11 +1610,27 @@ exports.checkSingleProductPrice = onCall({
         freshItems[targetIdx].lastAlertedPrice = bestListing.base_price;
       }
 
-      // Preserve stockImageUrl from fresh document or previous item
+      // Preserve stockImageUrl, priceTrackingActive, and priceTrackingUntil
+      // from fresh document or previous item
       freshItems[targetIdx].stockImageUrl =
         freshItems[targetIdx].stockImageUrl ||
         items[itemIndex].stockImageUrl ||
         "";
+
+      if (freshItems[targetIdx].priceTrackingUntil ||
+        items[itemIndex].priceTrackingUntil) {
+        freshItems[targetIdx].priceTrackingUntil =
+          freshItems[targetIdx].priceTrackingUntil ||
+          items[itemIndex].priceTrackingUntil;
+      }
+
+      if (freshItems[targetIdx].priceTrackingActive !== undefined ||
+        items[itemIndex].priceTrackingActive !== undefined) {
+        freshItems[targetIdx].priceTrackingActive =
+          freshItems[targetIdx].priceTrackingActive !== undefined ?
+            freshItems[targetIdx].priceTrackingActive :
+            items[itemIndex].priceTrackingActive;
+      }
 
       await receiptRef.update({
         items: freshItems,
