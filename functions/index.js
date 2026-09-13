@@ -139,8 +139,8 @@ async function fetchStockImageFromDataForSEO(
     languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
   const auth = {
-    username: "******",
-    password: "******",
+    username: "************",
+    password: "***********",
   };
 
   try {
@@ -250,7 +250,21 @@ exports.fetchProductMetadataOnCreate = onDocumentCreated(
       }
 
       if (updated) {
-        await snap.ref.update({items: items});
+        // Re-fetch document before update to preserve any price tracking or
+        // market listing updates
+        const freshDoc = await snap.ref.get();
+        const freshData = freshDoc.exists ? freshDoc.data() : null;
+        const freshItems = (freshData && freshData.items) ?
+            freshData.items :
+            items;
+
+        for (let i = 0; i < items.length; i++) {
+          if (items[i].stockImageUrl && freshItems[i]) {
+            freshItems[i].stockImageUrl = items[i].stockImageUrl;
+          }
+        }
+
+        await snap.ref.update({items: freshItems});
         console.log(
             "Successfully populated initial receipt" +
             " items with stock images on create",
@@ -353,8 +367,8 @@ async function fetchBestMarketPrice(
     locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
   const auth = {
-    username: "******",
-    password: "******",
+    username: "************",
+    password: "***********",
   };
 
   let extractedProductId = productId;
@@ -362,8 +376,9 @@ async function fetchBestMarketPrice(
   try {
     if (!extractedProductId) {
       // Phase 1: Search with merchant prefix to find the matching product_id
-      const targetedQuery = merchantName ?
-        `${merchantName} ${keyword}` : keyword;
+      //      const targetedQuery = merchantName ?
+      //        `${merchantName} ${keyword}` : keyword;
+      const targetedQuery = keyword;
       console.log(`Phase 1: Searching DataForSEO with
         query: "${targetedQuery}"`);
 
@@ -623,27 +638,45 @@ exports.checkPricesDaily = onSchedule({
   timeZone: "America/New_York",
 }, async (event) => {
   const db = admin.firestore();
-  const usersSnapshot = await db.collection("users")
+  const now = Date.now();
+
+  // 1. Fetch Pro users
+  const proUsersSnapshot = await db.collection("users")
       .where("subscriptionTier", "==", "PRO")
       .get();
 
-  if (usersSnapshot.empty) {
-    console.log("No Pro users found for daily price check.");
+  // 2. Fetch Free Tier users with active temporary price tracking
+  // unlocked via Rewarded Video Ad
+  const tempUsersSnapshot = await db.collection("users")
+      .where("temporaryPriceTrackingUntil", ">", now)
+      .get();
+
+  const userIds = new Set();
+  proUsersSnapshot.docs.forEach((doc) => userIds.add(doc.id));
+  tempUsersSnapshot.docs.forEach((doc) => userIds.add(doc.id));
+
+  if (userIds.size === 0) {
+    console.log(
+        "No Pro or active temporary price tracking users " +
+        "found for daily price check.",
+    );
     return;
   }
 
   const queue = getFunctions().taskQueue("processUserPrices");
 
-  const enqueuePromises = usersSnapshot.docs.map(async (userDoc) => {
-    // Dispatch an isolated task for each pro user
+  const enqueuePromises = Array.from(userIds).map(async (userId) => {
+    // Dispatch an isolated task for each eligible user
     await queue.enqueue({
-      userId: userDoc.id,
+      userId: userId,
     });
   });
 
   await Promise.all(enqueuePromises);
-  console.log(`Dispatched price check tasks
-    for ${usersSnapshot.size} Pro users.`);
+  console.log(
+      `Dispatched price check tasks for
+        ${userIds.size} users (Pro + Free Tier Rewarded Ad access).
+  `);
 });
 
 
@@ -693,8 +726,8 @@ async function fetchWishlistLowestPrices(
     locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
   const auth = {
-    username: "******",
-    password: "******",
+    username: "************",
+    password: "***********",
   };
 
   let extractedProductId = productId;
@@ -962,6 +995,11 @@ exports.processUserPrices = onTaskDispatched({
   // Keep track of price drops found during this run
   const droppedItemsSummary = [];
 
+  const now = Date.now();
+  const isProUser = userData.subscriptionTier === "PRO";
+  const isUserTempActive = userData.temporaryPriceTrackingUntil &&
+                           userData.temporaryPriceTrackingUntil > now;
+
   // 2. Process items strictly one-by-one to respect rate limits and logs
   for (const task of allTasks) {
     const {
@@ -978,10 +1016,18 @@ exports.processUserPrices = onTaskDispatched({
     const productId = item.productId;
     const blacklistedProductIds = item.blacklistedProductIds || [];
 
+    const isItemTempActive = item.priceTrackingActive &&
+                             item.priceTrackingUntil &&
+                             item.priceTrackingUntil > now;
+
+    const isEligibleForPriceTracking =
+        isProUser || isUserTempActive || isItemTempActive;
+
     const isWithinReturnWindow =
       returnDeadline && today <= returnDeadline && !returned;
 
-    if (isWithinReturnWindow && searchKeyword && purchasePrice) {
+    if (isWithinReturnWindow && isEligibleForPriceTracking &&
+            searchKeyword && purchasePrice) {
       const result = await
       fetchBestMarketPrice(
           searchKeyword, purchasePrice, merchantName,
@@ -1009,24 +1055,34 @@ exports.processUserPrices = onTaskDispatched({
           bestListing.base_price < lastAlerted;
 
         if (isFirstDrop || isLowerDrop) {
-          itemsArray[itemIndex].lowestMarketPrice = bestListing.base_price;
-          itemsArray[itemIndex].bestMerchantName = bestListing.seller_name;
-          itemsArray[itemIndex].bestMerchantUrl = bestListing.url;
+          // Re-fetch document before update to preserve stockImageUrl or
+          // concurrent changes
+          const freshDoc = await receiptRef.get();
+          const freshData = freshDoc.exists ? freshDoc.data() : {};
+          const freshItems = freshData.items || itemsArray;
 
-          itemsArray[itemIndex].marketListings =
-            topListings.map((listing) => ({
-              price: listing.base_price,
-              seller: listing.seller_name,
-              shopping_url: listing.url,
-            }));
+          if (freshItems[itemIndex]) {
+            freshItems[itemIndex].lowestMarketPrice = bestListing.base_price;
+            freshItems[itemIndex].bestMerchantName = bestListing.seller_name;
+            freshItems[itemIndex].bestMerchantUrl = bestListing.url;
+            freshItems[itemIndex].marketListings =
+              topListings.map((listing) => ({
+                price: listing.base_price,
+                seller: listing.seller_name,
+                shopping_url: listing.url,
+              }));
+            freshItems[itemIndex].lastAlertedPrice = bestListing.base_price;
+            freshItems[itemIndex].productId = extractedProductId;
+            freshItems[itemIndex].stockImageUrl =
+              freshItems[itemIndex].stockImageUrl ||
+              itemsArray[itemIndex].stockImageUrl ||
+              "";
 
-          itemsArray[itemIndex].lastAlertedPrice = bestListing.base_price;
-
-          // Save updates back immediately for this receipt document
-          itemsArray[itemIndex].productId = extractedProductId;
-          await receiptRef.update({
-            items: itemsArray,
-          });
+            await receiptRef.update({
+              items: freshItems,
+              updatedAt: Date.now(),
+            });
+          }
 
           // Track this drop for the single summary notification later
           droppedItemsSummary.push({
@@ -1348,8 +1404,8 @@ exports.searchProductsWithDataForSeo = onCall({
     `language_code: ${languageCode}`);
 
   const auth = {
-    username: "******",
-    password: "******",
+    username: "************",
+    password: "***********",
   };
 
   try {
@@ -1435,6 +1491,135 @@ exports.searchProductsWithDataForSeo = onCall({
     return {text: JSON.stringify(validProducts)};
   } catch (error) {
     console.error("searchProductsWithDataForSeo Failed:", error);
+    throw new HttpsError("internal", error.message);
+  }
+});
+
+exports.checkSingleProductPrice = onCall({
+  cors: true,
+  maxInstances: 10,
+  timeoutSeconds: 90,
+  memory: "512MiB",
+}, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError(
+        "unauthenticated",
+        "The function must be called while authenticated.",
+    );
+  }
+
+  const userId = request.auth.uid;
+  const {receiptId, itemId} = request.data;
+
+  if (!receiptId || !itemId) {
+    throw new HttpsError(
+        "invalid-argument",
+        "Both 'receiptId' and 'itemId' must be provided.",
+    );
+  }
+
+  const db = admin.firestore();
+  const receiptRef =
+    db.collection("users").doc(userId).collection("receipts").doc(receiptId);
+  const receiptDoc = await receiptRef.get();
+
+  if (!receiptDoc.exists) {
+    throw new HttpsError("not-found", "Receipt document not found.");
+  }
+
+  const receiptData = receiptDoc.data() || {};
+  const items = receiptData.items || [];
+  const itemIndex =
+    items.findIndex((it) => it.id === itemId ||
+        String(it.id) === String(itemId));
+
+  if (itemIndex === -1) {
+    throw new HttpsError("not-found", "Item not found in receipt.");
+  }
+
+  const item = items[itemIndex];
+  const merchantName = receiptData.merchantName || "";
+  const purchasePrice = item.unitPrice || item.totalPrice;
+  const searchKeyword = item.title || item.itemName || item.brand;
+  const productId = item.productId;
+  const blacklistedProductIds = item.blacklistedProductIds || [];
+
+  const {locationCode, languageCode} =
+    await resolveUserLocationAndLanguage(request.data, userId);
+
+  if (!searchKeyword || !purchasePrice) {
+    return {text: JSON.stringify({success: false, message: "Missing search " +
+        "keyword or purchase price."})};
+  }
+
+  console.log(`Executing checkSingleProductPrice for
+    item '${searchKeyword}' (${itemId})`);
+
+  try {
+    const result = await fetchBestMarketPrice(
+        searchKeyword,
+        purchasePrice,
+        merchantName,
+        productId,
+        blacklistedProductIds,
+        locationCode,
+        languageCode,
+    );
+
+    const topListings = result.topOffers || [];
+    const extractedProductId = result.matchedProductId;
+
+    if (topListings.length > 0) {
+      // Re-fetch latest document right before updating to preserve concurrent
+      // updates (such as stockImageUrl from fetchProductMetadataOnCreate)
+      const freshDoc = await receiptRef.get();
+      const freshData = freshDoc.exists ? freshDoc.data() : receiptData;
+      const freshItems = freshData.items || items;
+      const freshIdx = freshItems.findIndex((it) =>
+        it.id === itemId || String(it.id) === String(itemId));
+
+      const targetIdx = freshIdx !== -1 ? freshIdx : itemIndex;
+      const bestListing = topListings[0];
+
+      freshItems[targetIdx].lowestMarketPrice = bestListing.base_price;
+      freshItems[targetIdx].bestMerchantName = bestListing.seller_name;
+      freshItems[targetIdx].bestMerchantUrl = bestListing.url;
+      freshItems[targetIdx].marketListings = topListings.map((listing) => ({
+        price: listing.base_price,
+        seller: listing.seller_name,
+        shopping_url: listing.url,
+      }));
+      freshItems[targetIdx].productId = extractedProductId;
+
+      if (bestListing.base_price < purchasePrice) {
+        freshItems[targetIdx].lastAlertedPrice = bestListing.base_price;
+      }
+
+      // Preserve stockImageUrl from fresh document or previous item
+      freshItems[targetIdx].stockImageUrl =
+        freshItems[targetIdx].stockImageUrl ||
+        items[itemIndex].stockImageUrl ||
+        "";
+
+      await receiptRef.update({
+        items: freshItems,
+        updatedAt: Date.now(),
+      });
+
+      console.log(`checkSingleProductPrice updated receipt ${receiptId} item ` +
+        `${itemId} with ${topListings.length} listings. ` +
+        `Preserved stockImageUrl: "${freshItems[targetIdx].stockImageUrl}"`);
+    }
+
+    return {
+      text: JSON.stringify({
+        success: true,
+        item: items[itemIndex],
+        topListings: topListings,
+      }),
+    };
+  } catch (error) {
+    console.error("checkSingleProductPrice Failed:", error);
     throw new HttpsError("internal", error.message);
   }
 });
