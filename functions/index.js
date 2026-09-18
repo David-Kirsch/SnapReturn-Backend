@@ -354,6 +354,28 @@ async function writeCachedLookup(collection, key, payload) {
   }
 }
 
+/**
+ * Reads a hand-curated, merchant-level return policy override. Unlike
+ * policyCache/policyOverrides (keyed by merchant + item category), this is
+ * keyed by merchant only: a single store-wide return window seeded from a
+ * verified retailer list (see seed_merchant_policy_overrides.js). It never
+ * expires and is checked before the category-specific cache/lookup so a
+ * well-known retailer always resolves to a real return date instead of
+ * depending on a live, search-grounded Gemini call succeeding.
+ * @param {string} key - `${countryIso}__${slugify(merchantName)}`.
+ * @return {Promise<?Object>} The override document's data, or null on miss.
+ */
+async function readMerchantPolicyOverride(key) {
+  try {
+    const doc = await admin.firestore()
+        .collection("merchantPolicyOverrides").doc(key).get();
+    return doc.exists ? doc.data() : null;
+  } catch (err) {
+    console.error(`Merchant policy override read failed for ${key}:`, err);
+    return null;
+  }
+}
+
 /* ------------------------------------------------------------------ *
  * Location resolution
  * ------------------------------------------------------------------ */
@@ -1744,6 +1766,11 @@ exports.findReturnPolicyWithGemini = onCall({
   const {countryIso, countryName} =
     await resolveUserLocationAndLanguage(request.data, userId);
 
+  console.log(
+      `[PolicyLookup] request merchant="${merchant}" item="${item}" ` +
+      `category="${category}" country=${countryIso}`,
+  );
+
   /**
    * The shape returned when nothing could be verified.
    * @return {Object} An all-null policy payload.
@@ -1772,6 +1799,7 @@ exports.findReturnPolicyWithGemini = onCall({
     `${countryIso}__${slugify(merchant)}__${slugify(category)}`;
   const cached = await readCachedLookup("policyCache", cacheKey);
   if (cached) {
+    console.log("[PolicyLookup] served from cache, no Gemini call");
     return {
       text: JSON.stringify({
         return_days: cached.returnDays != null ? cached.returnDays : null,
@@ -1783,6 +1811,33 @@ exports.findReturnPolicyWithGemini = onCall({
         verified: Boolean(cached.sourceUrl) || cached.source === "override",
         policy_source: cached.source,
         fetched_at: cached.fetchedAt || null,
+        from_cache: true,
+      }),
+    };
+  }
+
+  // Curated, merchant-level override (independent of item category), seeded
+  // from a hand-verified retailer list. Checked before falling through to
+  // the search-grounded lookup, which legitimately returns no days whenever
+  // it can't verify a source page for this merchant.
+  const merchantOverrideKey = `${countryIso}__${slugify(merchant)}`;
+  const merchantOverride =
+    await readMerchantPolicyOverride(merchantOverrideKey);
+  if (merchantOverride && typeof merchantOverride.returnDays === "number") {
+    console.log(
+        "[PolicyLookup] served from merchant override, no Gemini call",
+    );
+    return {
+      text: JSON.stringify({
+        return_days: merchantOverride.returnDays,
+        confidence: "high",
+        notes: merchantOverride.notes || null,
+        domain: merchantOverride.domain || null,
+        source_url: merchantOverride.sourceUrl || null,
+        statutory_rights_summary: merchantOverride.statutoryRights || null,
+        verified: true,
+        policy_source: "merchant_override",
+        fetched_at: Date.now(),
         from_cache: true,
       }),
     };
@@ -1801,6 +1856,10 @@ exports.findReturnPolicyWithGemini = onCall({
       `Cover: the standard return window in days, whether this category ` +
       `has a shorter or longer window than the store default, and the URL ` +
       `of the merchant's own return policy page.\n` +
+      `Some items are excluded from returns entirely regardless of the ` +
+      `window (opened software, recorded media, personalized or final-sale ` +
+      `items, and similar). If you find that this exact item or category ` +
+      `is excluded, say so explicitly.\n` +
       `Also state any statutory right of withdrawal or return that applies ` +
       `in ${countryName} regardless of the merchant's own policy, since ` +
       `that right may be longer than the posted window.\n` +
@@ -1810,6 +1869,10 @@ exports.findReturnPolicyWithGemini = onCall({
 
     const {text, sources} = await groundedLookup(lookupPrompt);
     const allowedHosts = allowedHostsFromSources(sources);
+    console.log(`[PolicyLookup] raw grounded research: ${text}`);
+    console.log(
+        `[PolicyLookup] sources retrieved: ${JSON.stringify(sources)}`,
+    );
 
     const parsed = await formatAsJson(text, `{
   "return_days": 30,
@@ -1817,21 +1880,41 @@ exports.findReturnPolicyWithGemini = onCall({
   "notes": "short plain-language summary, or null",
   "domain": "merchant root domain, or null",
   "source_url": "https://... policy page, or null",
-  "statutory_rights_summary": "statutory minimum in this country, or null"
-}`) || {};
+  "statutory_rights_summary": "statutory minimum in this country, or null",
+  "is_non_returnable": true | false
+}
+
+Set is_non_returnable to true whenever the notes say this exact item or its
+category (consumable, opened software, recorded media, personalized, final
+sale, etc.) cannot be returned at all -- even if the notes also mention a
+general store-wide return window that does not apply to this item.`) || {};
+    console.log(`[PolicyLookup] parsed JSON: ${JSON.stringify(parsed)}`);
 
     const sourceUrl = verifyUrlAgainstSources(parsed.source_url, allowedHosts);
 
     // A day count with no verifiable source page is a guess. Keep the note,
     // drop the number: a blank field is recoverable, a wrong deadline is not.
+    // The one exception is a confident "not returnable at all" answer
+    // (opened software, recorded media, final sale, etc.) -- that's a
+    // categorical fact rather than a number Gemini had to estimate, so it's
+    // let through as 0 days without needing a source page, the same way
+    // findDetailedWarrantyInfoWithGemini treats "is_consumable" below.
+    const isNonReturnable = parsed.is_non_returnable === true;
     const rawDays = Number(parsed.return_days);
     const hasUsableDays = Number.isFinite(rawDays) && rawDays > 0 &&
       rawDays <= 1095;
-    const returnDays = hasUsableDays && sourceUrl ? Math.round(rawDays) : null;
+
+    let returnDays = null;
+    if (isNonReturnable) {
+      returnDays = 0;
+    } else if (hasUsableDays && sourceUrl) {
+      returnDays = Math.round(rawDays);
+    }
 
     let confidence = "none";
     if (returnDays != null) {
-      confidence = parsed.confidence === "high" ? "high" : "low";
+      confidence = isNonReturnable || parsed.confidence === "high" ?
+        "high" : "low";
     }
 
     let domain = parsed.domain ? stripWww(parsed.domain) : null;
@@ -1850,6 +1933,14 @@ exports.findReturnPolicyWithGemini = onCall({
       countryIso: countryIso,
     };
     await writeCachedLookup("policyCache", cacheKey, payload);
+    console.log(
+        `[PolicyLookup] final payload: ${JSON.stringify({
+          return_days: returnDays,
+          confidence: confidence,
+          verified: Boolean(sourceUrl),
+          source_url: sourceUrl,
+        })}`,
+    );
 
     return {
       text: JSON.stringify({
@@ -1891,6 +1982,11 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
   const {countryIso, countryName} =
     await resolveUserLocationAndLanguage(request.data, userId);
 
+  console.log(
+      `[WarrantyLookup] request item="${item}" brand="${brand}" ` +
+      `category="${category}" country=${countryIso}`,
+  );
+
   /**
    * The shape returned when nothing could be verified.
    * @return {Object} An all-null warranty payload.
@@ -1925,6 +2021,7 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
     `${slugify(item)}`;
   const cached = await readCachedLookup("warrantyCache", cacheKey);
   if (cached) {
+    console.log("[WarrantyLookup] served from cache, no Gemini call");
     return {
       text: JSON.stringify(Object.assign({}, cached.payload || {}, {
         from_cache: true,
@@ -1962,6 +2059,10 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
 
     const {text, sources} = await groundedLookup(lookupPrompt);
     const allowedHosts = allowedHostsFromSources(sources);
+    console.log(`[WarrantyLookup] raw grounded research: ${text}`);
+    console.log(
+        `[WarrantyLookup] sources retrieved: ${JSON.stringify(sources)}`,
+    );
 
     const parsed = await formatAsJson(text, `{
   "warranty_months": 12,
@@ -1977,6 +2078,7 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
   "is_consumable": false,
   "confidence": "high" | "low" | "none"
 }`) || {};
+    console.log(`[WarrantyLookup] parsed JSON: ${JSON.stringify(parsed)}`);
 
     const claimUrl = verifyUrlAgainstSources(parsed.claim_url, allowedHosts);
     const supportPhone = verifyPhoneAgainstText(parsed.support_phone, text);
@@ -2026,6 +2128,9 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
       payload: payload,
       countryIso: countryIso,
     });
+    console.log(
+        `[WarrantyLookup] final payload: ${JSON.stringify(payload)}`,
+    );
 
     return {
       text: JSON.stringify(Object.assign({}, payload, {
