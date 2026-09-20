@@ -58,7 +58,6 @@ setGlobalOptions({
 const DATAFORSEO_AUTH = {
   username: process.env.DATAFORSEO_USERNAME,
   password: process.env.DATAFORSEO_PASSWORD,
-  password: process.env.DATAFORSEO_PASSWORD,
 };
 
 const DEFAULT_LOCATION_CODE = 2840;
