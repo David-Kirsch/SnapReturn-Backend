@@ -2186,7 +2186,9 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
       `the page each fact came from. If a fact is not on a page you ` +
       `retrieved, state that you could not find it. Do not estimate a ` +
       `typical warranty length, and do not construct a support phone ` +
-      `number or URL that you did not see.\n` +
+      `number or URL that you did not see. If the warranty is described ` +
+      `as a lifetime or unlimited-duration warranty rather than a fixed ` +
+      `term, set is_lifetime to true and leave warranty_months null.\n` +
       `Cover: warranty length in months, who provides it, the official ` +
       `warranty or support page URL, the official support phone number, ` +
       `what is covered, what is excluded, what a claimant must provide, ` +
@@ -2245,6 +2247,7 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
   "exclusions_summary": "short summary, or null",
   "statutory_rights_summary": "statutory minimum in this country, or null",
   "is_consumable": false,
+  "is_lifetime": false,
   "confidence": "high" | "low" | "none"
 }`) || {};
       console.log(
@@ -2282,16 +2285,30 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
         domainOnlyVerification = true;
       }
 
-      const rawMonths = Number(parsed.warranty_months);
+      // Number(null) coerces to 0, not NaN -- without this guard an
+      // inconclusive/lifetime "warranty_months": null answer would silently
+      // become a real zero-month term below instead of falling through to
+      // the retry/lifetime handling.
+      const rawMonths = (parsed.warranty_months === null ||
+        parsed.warranty_months === undefined) ?
+        NaN : Number(parsed.warranty_months);
       const hasUsableMonths = Number.isFinite(rawMonths) &&
         rawMonths >= 0 && rawMonths <= 600;
+      // 600 months (50 years) is the same ceiling normal fixed terms are
+      // capped at -- reused here as a practical stand-in for "forever" so
+      // a verified lifetime warranty (e.g. WHOOP's Lifetime Warranty) is
+      // tracked with a real expiry far in the future instead of being
+      // dropped for not having a numeric term.
+      const LIFETIME_MONTHS = 600;
 
       // A consumable legitimately has a zero-month warranty, so that
-      // answer stands on its own. Any positive term needs a verified
-      // source (page or domain).
+      // answer stands on its own. Any positive term -- lifetime included --
+      // needs a verified source (page or domain).
       let attemptWarrantyMonths = null;
       if (parsed.is_consumable === true) {
         attemptWarrantyMonths = 0;
+      } else if (parsed.is_lifetime === true && attemptClaimUrl) {
+        attemptWarrantyMonths = LIFETIME_MONTHS;
       } else if (hasUsableMonths && (rawMonths === 0 || attemptClaimUrl)) {
         attemptWarrantyMonths = Math.round(rawMonths);
       }
