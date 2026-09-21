@@ -1390,7 +1390,16 @@ exports.processUserPrices = onTaskDispatched({
     } = task;
     const returnDeadline = item.returnDeadlineDateString;
     const purchasePrice = item.unitPrice || item.totalPrice;
-    const searchKeyword = item.title || item.itemName || item.brand;
+    // Prepend the brand the same way searchProductsWithDataForSeo and the
+    // wishlist price check already do -- an itemName straight off a
+    // receipt (e.g. "PWRPK BLK") is often too weak a query on its own to
+    // surface the exact retailer listing, even at depth 80. Skip the
+    // prepend when the name already names the brand, to avoid
+    // "Sony Sony WH-1000XM5 Headphones"-style duplication.
+    const itemNameForSearch = item.title || item.itemName || item.brand;
+    const searchKeyword = (item.brand && itemNameForSearch &&
+      !itemNameForSearch.toLowerCase().includes(item.brand.toLowerCase())) ?
+      `${item.brand} ${itemNameForSearch}` : itemNameForSearch;
     const returned = item.isReturned;
     const productId = item.productId;
     const blacklistedProductIds = item.blacklistedProductIds || [];
@@ -2553,7 +2562,12 @@ exports.checkSingleProductPrice = onCall({
   const db = admin.firestore();
   const receiptRef =
     db.collection("users").doc(userId).collection("receipts").doc(receiptId);
-  const receiptDoc = await receiptRef.get();
+  const userRef = db.collection("users").doc(userId);
+  const [receiptDoc, userDoc] = await Promise.all([
+    receiptRef.get(),
+    userRef.get(),
+  ]);
+  const userFcmToken = userDoc.exists ? userDoc.data().fcmToken : null;
 
   if (!receiptDoc.exists) {
     throw new HttpsError("not-found", "Receipt document not found.");
@@ -2572,7 +2586,12 @@ exports.checkSingleProductPrice = onCall({
   const item = items[itemIndex];
   const merchantName = receiptData.merchantName || "";
   const purchasePrice = item.unitPrice || item.totalPrice;
-  const searchKeyword = item.title || item.itemName || item.brand;
+  // Same brand-prepend as processUserPrices/searchProductsWithDataForSeo --
+  // see the comment there for why a bare itemName is often too weak a query.
+  const itemNameForSearch = item.title || item.itemName || item.brand;
+  const searchKeyword = (item.brand && itemNameForSearch &&
+    !itemNameForSearch.toLowerCase().includes(item.brand.toLowerCase())) ?
+    `${item.brand} ${itemNameForSearch}` : itemNameForSearch;
   const productId = item.productId;
   const blacklistedProductIds = item.blacklistedProductIds || [];
 
@@ -2624,7 +2643,16 @@ exports.checkSingleProductPrice = onCall({
       }));
       freshItems[targetIdx].productId = extractedProductId;
 
-      if (bestListing.base_price < purchasePrice) {
+      // Same anti-spam gate as processUserPrices: only a genuinely new or
+      // lower drop should alert the user, not every check that still
+      // finds the same already-alerted price.
+      const previousLastAlertedPrice = freshItems[targetIdx].lastAlertedPrice;
+      const isPriceDrop = bestListing.base_price < purchasePrice;
+      const isFirstDrop = isPriceDrop && previousLastAlertedPrice == null;
+      const isLowerDrop = isPriceDrop && previousLastAlertedPrice != null &&
+        bestListing.base_price < previousLastAlertedPrice;
+
+      if (isPriceDrop) {
         freshItems[targetIdx].lastAlertedPrice = bestListing.base_price;
       }
 
@@ -2661,6 +2689,40 @@ exports.checkSingleProductPrice = onCall({
       console.log(`checkSingleProductPrice updated receipt ${receiptId} item ` +
         `${itemId} with ${topListings.length} listings. ` +
         `Preserved stockImageUrl: "${freshItems[targetIdx].stockImageUrl}"`);
+
+      if ((isFirstDrop || isLowerDrop) && userFcmToken) {
+        const itemLabel = item.itemName || item.title || searchKeyword;
+        // Same action MainActivity/handlePriceDropNotification already
+        // deep-links from -- see SnapReturnMessagingService's "price_drop"
+        // branch for how these fields turn into a tap-through notification.
+        const fcmMessage = {
+          data: {
+            action: "price_drop",
+            receiptId: receiptId,
+            itemId: String(itemId),
+            cheaperPrice: String(bestListing.base_price),
+            merchantName: bestListing.seller_name || "",
+            shoppingUrl: bestListing.url || "",
+            listingsJson: JSON.stringify(freshItems[targetIdx].marketListings),
+            title: "Price Drop Alert! 📉",
+            body: `Found ${itemLabel} for $${bestListing.base_price} ` +
+              `at ${bestListing.seller_name}!`,
+          },
+          token: userFcmToken,
+        };
+
+        try {
+          await admin.messaging().send(fcmMessage);
+          console.log(
+              `Sent FCM price drop alert to ${userId} for item ${itemId}`,
+          );
+        } catch (messagingError) {
+          console.error(
+              "Error sending FCM from checkSingleProductPrice:",
+              messagingError,
+          );
+        }
+      }
     }
 
     return {
