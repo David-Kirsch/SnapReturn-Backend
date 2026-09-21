@@ -65,6 +65,43 @@ const DEFAULT_LANGUAGE_CODE = "en";
 const DEFAULT_COUNTRY_ISO = "US";
 const DEFAULT_COUNTRY_NAME = "United States";
 
+// DataForSEO's Amazon Merchant API requires a locale-formatted language
+// code (e.g. "en_US"), unlike the Google Merchant endpoints elsewhere in
+// this file which accept a bare code (e.g. "en") -- see fetchAmazonListings.
+// Keyed by the same numeric locationCode used everywhere else (matches
+// COUNTRY_CONFIGS above) so no extra parameter has to be threaded through
+// the fetchBestMarketPrice / fetchWishlistLowestPrices / searchProducts-
+// WithDataForSeo call chains.
+//
+// This list is deliberately limited to markets confirmed against both (a)
+// a real Amazon retail marketplace existing for that country, and (b) a
+// language code DataForSEO's Amazon Merchant API actually documents. It is
+// NOT exhaustive -- Amazon operates additional storefronts (Canada,
+// Singapore, Saudi Arabia, Sweden, Poland, Belgium, Egypt, ...) that
+// aren't listed here because I couldn't independently confirm DataForSEO's
+// exact language code for them. fetchAmazonListings skips the Amazon call
+// entirely (rather than guessing) for any locationCode not in this map, so
+// adding a new country here is the only step needed to turn Amazon results
+// on for it -- confirm the code via DataForSEO's dashboard/API playground
+// for that location first, since a wrong guess fails silently different
+// (wrong-market results) than a missing entry (no results).
+const AMAZON_LANGUAGE_BY_LOCATION_CODE = {
+  2840: "en_US", // United States
+  2826: "en_GB", // United Kingdom
+  2276: "de_DE", // Germany
+  2250: "fr_FR", // France
+  2380: "it_IT", // Italy
+  2724: "es_ES", // Spain
+  2528: "nl_NL", // Netherlands
+  2392: "ja_JP", // Japan
+  2356: "en_IN", // India
+  2036: "en_AU", // Australia
+  2076: "pt_BR", // Brazil
+  2484: "es_MX", // Mexico
+  2792: "tr_TR", // Turkey
+  2784: "ar_AE", // United Arab Emirates
+};
+
 // How long a cached policy or warranty answer stays valid.
 const POLICY_CACHE_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 // A verified answer (real days, or a confirmed non-returnable/no-
@@ -732,6 +769,296 @@ function matchesMerchant(sellerStr, merchantStr) {
 }
 
 /**
+ * Searches Amazon directly via DataForSEO's merchant/amazon/products
+ * endpoint and returns the single cheapest valid listing (or none), in the
+ * same {base_price, seller_name, url, title} shape the Google Shopping
+ * pipeline uses, so it can be merged into an existing offers list with
+ * mergeAmazonIntoOffers. Amazon has no product_id resolution step the way
+ * Google Shopping does here -- one keyword search already returns priced,
+ * ranked listings, so this is a single request/poll, not a two-phase one.
+ * @param {string} keyword - The product title or brand to search for.
+ * @param {number} [locationCode] - The location code for search.
+ * @param {string} [languageCode] - The language code for search.
+ * @param {Array<string>} [blacklistedProductIds] - ASINs to skip (e.g. a
+ * previously wrong re-match).
+ * @return {Promise<Array<Object>>} 0 or 1 normalized Amazon listing.
+ */
+// Generic filler words that show up in both a genuine product title and an
+// unrelated accessory's title (accessories are SEO'd to mention the exact
+// product they're "compatible with"), so they carry no discriminating
+// power for titleRelevanceScore below.
+const RELEVANCE_STOPWORDS = new Set([
+  "a", "an", "and", "are", "as", "at", "be", "by", "for", "from", "in",
+  "into", "is", "it", "no", "not", "of", "on", "or", "our", "the", "to",
+  "with", "your", "compatible", "compatibility", "official", "genuine",
+  "brand", "only", "one",
+]);
+
+/**
+ * Tokenizes text for relevance comparison: lowercase, alphanumeric words
+ * (decimals like "5.0" kept intact since WHOOP-style model numbers are
+ * often the only thing distinguishing a real product from its own
+ * accessories), stopwords removed.
+ * @param {string} text - Text to tokenize.
+ * @return {Set<string>} Set of significant tokens.
+ */
+function tokenizeForRelevance(text) {
+  const words = (text || "").toLowerCase()
+      .match(/[a-z0-9]+(?:\.[a-z0-9]+)?/g) || [];
+  return new Set(
+      words.filter((w) => w.length > 1 && !RELEVANCE_STOPWORDS.has(w)),
+  );
+}
+
+/**
+ * Scores how well a candidate title matches the search keyword, as the
+ * fraction of the keyword's significant tokens also present in the title.
+ * Used to pick the closest real match out of a keyword search's results,
+ * since a raw keyword search (Amazon's search, not a single resolved
+ * product_id) can just as easily return a compatible accessory as the
+ * actual product -- and an accessory is frequently *cheaper* than the
+ * real item, so sorting by price alone picks the wrong one.
+ * @param {string} keyword - The search keyword (receipt-derived item name).
+ * @param {string} title - A candidate listing's title.
+ * @return {number} Overlap ratio in [0, 1].
+ */
+function titleRelevanceScore(keyword, title) {
+  const keywordTokens = tokenizeForRelevance(keyword);
+  if (keywordTokens.size === 0) return 0;
+  const titleTokens = tokenizeForRelevance(title);
+  let matched = 0;
+  for (const token of keywordTokens) {
+    if (titleTokens.has(token)) matched++;
+  }
+  return matched / keywordTokens.size;
+}
+
+/**
+ * Searches Amazon (via DataForSEO's Amazon Merchant API Live endpoint)
+ * for a keyword and returns the single listing whose title best matches
+ * that keyword.
+ * @param {string} keyword - The product title or brand to search for.
+ * @param {number} [locationCode=2840] - The location code for search.
+ * @param {string} [languageCode="en"] - The Google-format language code
+ * (translated internally to Amazon's locale format -- see
+ * AMAZON_LANGUAGE_BY_LOCATION_CODE).
+ * @param {Array<string>} [blacklistedProductIds] - ASINs to exclude.
+ * @param {number} [requestTimeoutMs=120000] - HTTP timeout for the Live
+ * request. Live mode still has Amazon crawled/parsed live on DataForSEO's
+ * end, not fetched from a cache -- confirmed via direct testing to take
+ * anywhere from ~25s to ~50s depending on keyword length and load (15s
+ * and 30s defaults both timed out in practice on real requests; see
+ * fetchAmazonListings' own comments and its callers). Rather than keep
+ * chasing that variance with a slightly bigger number, give it a full 2
+ * minutes -- every caller has either explicitly opted into that wait
+ * (the interactive search, gated behind the Settings disclaimer) or has
+ * enough of its own timeout budget to spare it (background/batch jobs,
+ * none of which block a UI spinner).
+ * @return {Promise<Array>} An array with zero or one Amazon listing.
+ */
+async function fetchAmazonListings(
+    keyword, locationCode = DEFAULT_LOCATION_CODE,
+    languageCode = DEFAULT_LANGUAGE_CODE, blacklistedProductIds = [],
+    requestTimeoutMs = 120000,
+) {
+  const auth = DATAFORSEO_AUTH;
+
+  // Amazon's Merchant API requires a locale-formatted language code (e.g.
+  // "en_US"), unlike the Google Merchant endpoints elsewhere in this file,
+  // which accept a bare ISO code like "en" -- see AMAZON_LANGUAGE_BY_-
+  // LOCATION_CODE above for why this is a lookup keyed by locationCode
+  // rather than a simple transform of languageCode.
+  const amazonLanguageCode = AMAZON_LANGUAGE_BY_LOCATION_CODE[locationCode];
+  if (!amazonLanguageCode) {
+    console.log(
+        `Amazon Live: skipping "${keyword}" -- no confirmed Amazon ` +
+        `language code for locationCode ${locationCode}. Add one to ` +
+        `AMAZON_LANGUAGE_BY_LOCATION_CODE to enable Amazon results here.`,
+    );
+    return [];
+  }
+
+  try {
+    // Use the Live/advanced endpoint (a single synchronous request) rather
+    // than the Standard task_post/task_get pair. The Standard method puts
+    // the request on DataForSEO's own processing queue -- fine for the
+    // nightly batch jobs, but its queue time is unpredictable and was
+    // regularly running 40-60+ seconds (status 40601/40602, "still
+    // processing") for Amazon specifically, which made this call far too
+    // slow for anything backing a live UI spinner. Live mode returns the
+    // same tasks[0].result[0].items shape directly in the HTTP response,
+    // with no task ID, no polling, and no queue -- its own docs describe
+    // it as built for exactly this ("time-sensitive applications...
+    // on-demand data retrieval"). It costs slightly more per call than
+    // Standard, but at this call volume (one search per re-match/price
+    // check) that's a reasonable trade for predictable latency. Note this
+    // is still a live crawl+parse of Amazon on DataForSEO's end (not a
+    // cache read), so it's fast and *bounded*, not instant -- give it a
+    // realistic requestTimeoutMs rather than treating "Live" as free.
+    const liveResponse = await axios.post(
+        "https://api.dataforseo.com/v3/merchant/amazon/products/live/advanced",
+        [{
+          keyword: keyword,
+          location_code: locationCode,
+          language_code: amazonLanguageCode,
+          depth: 20,
+        }], {
+          auth,
+          timeout: requestTimeoutMs,
+        },
+    );
+
+    const task = liveResponse.data && liveResponse.data.tasks &&
+      liveResponse.data.tasks[0];
+
+    if (!task || task.status_code !== 20000 || !task.result ||
+        task.result.length === 0) {
+      console.log(
+          `Amazon Live products request for "${keyword}" did not ` +
+          `return results: status_code=${task && task.status_code}, ` +
+          `status_message=${task && task.status_message}`,
+      );
+      return [];
+    }
+
+    const items = task.result[0].items || [];
+    const validListings = items.filter((item) => {
+      const price = item.price_from;
+      const title = (item.title || "").toLowerCase();
+      const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
+        title.includes(term.toLowerCase()),
+      );
+      const isNotBlacklisted = !item.data_asin ||
+        !blacklistedProductIds.includes(item.data_asin);
+      return typeof price === "number" && price > 0 && item.url &&
+        isNotRefurbished && isNotBlacklisted;
+    });
+
+    if (validListings.length === 0) {
+      console.log(
+          `Amazon Live products request for "${keyword}" returned ` +
+          `${items.length} raw items but none passed filtering.`,
+      );
+      return [];
+    }
+
+    // Pick the listing whose title best matches the search keyword, not
+    // the cheapest one -- a keyword search returns a mix of the actual
+    // product and related accessories (chargers, cases, replacement
+    // parts...), and those are routinely cheaper than the real item, so
+    // sorting by price alone was silently picking the wrong product. Price
+    // only breaks ties between equally-relevant candidates.
+    let best = null;
+    let bestScore = -1;
+    for (const item of validListings) {
+      const score = titleRelevanceScore(keyword, item.title);
+      if (score > bestScore ||
+          (score === bestScore && best && item.price_from < best.price_from)) {
+        best = item;
+        bestScore = score;
+      }
+    }
+
+    const MIN_RELEVANCE_SCORE = 0.5;
+    if (bestScore < MIN_RELEVANCE_SCORE) {
+      console.log(
+          `Amazon Live products request for "${keyword}" returned ` +
+          `${validListings.length} valid listings but the best title ` +
+          `match ("${best.title}") only scored ${bestScore.toFixed(2)}, ` +
+          `below the ${MIN_RELEVANCE_SCORE} confidence threshold.`,
+      );
+      return [];
+    }
+
+    return [{
+      base_price: best.price_from,
+      seller_name: "Amazon",
+      url: best.url,
+      title: best.title,
+      image_url: best.image_url || null,
+      source: "amazon",
+      asin: best.data_asin,
+    }];
+  } catch (error) {
+    console.error("fetchAmazonListings Failed:", error);
+    return [];
+  }
+}
+
+/**
+ * Merges directly-fetched Amazon listings into an existing set of
+ * Google-Shopping-sourced offers, deduplicating by seller (keeping the
+ * cheaper price when both sources surfaced the same retailer) and
+ * re-applying the ordering the caller already uses.
+ * @param {Array<Object>} existingOffers - Offers from the Google pipeline,
+ * each shaped {base_price, seller_name, url, ...}.
+ * @param {Array<Object>} amazonListings - 0+ listings in the same shape,
+ * from fetchAmazonListings.
+ * @param {Object} [options]
+ * @param {?string} [options.merchantName] - When set, a listing matching
+ * this merchant is pinned first (mirrors fetchBestMarketPrice's own
+ * merchant-match precedence); when omitted, offers are just sorted by
+ * price (mirrors fetchWishlistLowestPrices, which has no merchant to pin).
+ * @param {number} [options.maxOthers] - How many non-merchant offers to
+ * keep after sorting.
+ * @return {Array<Object>} The merged, re-sorted, re-capped offers list.
+ */
+function mergeAmazonIntoOffers(existingOffers, amazonListings, options = {}) {
+  if (!amazonListings || amazonListings.length === 0) return existingOffers;
+
+  const {merchantName = null, maxOthers = 3} = options;
+  const combined = [...existingOffers, ...amazonListings];
+
+  // Dedupe by seller -- e.g. Google's own sellers data may have already
+  // surfaced "Amazon" as a seller for this product from a separate run.
+  const uniqueBySeller = new Map();
+  for (const offer of combined) {
+    const key = (offer.seller_name || offer.seller || "")
+        .toLowerCase().trim();
+    const existing = uniqueBySeller.get(key);
+    if (!existing || offer.base_price < existing.base_price) {
+      uniqueBySeller.set(key, offer);
+    }
+  }
+  const deduped = Array.from(uniqueBySeller.values());
+
+  if (!merchantName) {
+    return deduped.sort((a, b) => a.base_price - b.base_price)
+        .slice(0, maxOthers);
+  }
+
+  let merchantListing = null;
+  const otherListings = [];
+  for (const offer of deduped) {
+    const sellerName = offer.seller_name || offer.seller || "";
+    if (!merchantListing && matchesMerchant(sellerName, merchantName)) {
+      merchantListing = offer;
+    } else {
+      otherListings.push(offer);
+    }
+  }
+
+  otherListings.sort((a, b) => {
+    const aSeller = (a.seller_name || a.seller || "").toLowerCase();
+    const bSeller = (b.seller_name || b.seller || "").toLowerCase();
+    const aIsTrusted = TRUSTED_RETAILERS.some(
+        (r) => aSeller.includes(r.toLowerCase()),
+    );
+    const bIsTrusted = TRUSTED_RETAILERS.some(
+        (r) => bSeller.includes(r.toLowerCase()),
+    );
+    if (aIsTrusted && !bIsTrusted) return -1;
+    if (!aIsTrusted && bIsTrusted) return 1;
+    if (a.base_price !== b.base_price) return a.base_price - b.base_price;
+    return 0;
+  });
+
+  const topOtherListings = otherListings.slice(0, maxOthers);
+  return merchantListing ?
+      [merchantListing, ...topOtherListings] : topOtherListings;
+}
+
+/**
  * Fetches the best market price for a given keyword and merchant
  * from DataForSEO using a two-step product_id pipeline.
  * @param {string} keyword - The product title or brand to search for.
@@ -747,7 +1074,7 @@ function matchesMerchant(sellerStr, merchantStr) {
  * @return {Promise<{topOffers: Array, matchedProductId: ?string}>} An object
  * containing the top unique listings and the resolved product ID.
  */
-async function fetchBestMarketPrice(
+async function fetchGoogleShoppingBestPrice(
     keyword, purchasePrice, merchantName, productId, blacklistedProductIds,
     locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
@@ -1029,6 +1356,55 @@ async function fetchBestMarketPrice(
   }
 }
 
+/**
+ * Combines fetchGoogleShoppingBestPrice's Google-Shopping-sourced offers
+ * with a direct Amazon search (run in parallel, independent of Google's
+ * own product_id resolution), so a receipt item that Google Shopping
+ * doesn't surface -- or surfaces without Amazon as a seller -- still gets
+ * an Amazon price in the mix when one exists.
+ * @param {string} keyword - The product title or brand to search for.
+ * @param {number} purchasePrice - The original price paid for the item.
+ * @param {string} merchantName - The merchant name from the
+ * receipt to pin-point.
+ * @param {?string} productId - The cached productID of the item,
+ * or null if not yet resolved.
+ * @param {Array<string>} blacklistedProductIds - Any product IDs that
+ * were incorrectly matched.
+ * @param {number} [locationCode=2840] - The location code for search.
+ * @param {string} [languageCode="en"] - The language code for search.
+ * @param {boolean} [includeAmazon=false] - Whether to also search Amazon.
+ * Defaults off since it's opt-in (Settings > Product Search Sources,
+ * gated behind a disclaimer about the extra 25-40+ second wait) -- every
+ * caller should pass the user's actual searchIncludeAmazon preference
+ * rather than relying on this default.
+ * @return {Promise<{topOffers: Array, matchedProductId: ?string}>} An object
+ * containing the top unique listings and the resolved product ID.
+ */
+async function fetchBestMarketPrice(
+    keyword, purchasePrice, merchantName, productId, blacklistedProductIds,
+    locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
+    includeAmazon = false,
+) {
+  const [googleResult, amazonListings] = await Promise.all([
+    fetchGoogleShoppingBestPrice(
+        keyword, purchasePrice, merchantName, productId,
+        blacklistedProductIds, locationCode, languageCode,
+    ),
+    includeAmazon ?
+      fetchAmazonListings(
+          keyword, locationCode, languageCode, blacklistedProductIds,
+      ) :
+      Promise.resolve([]),
+  ]);
+
+  return {
+    topOffers: mergeAmazonIntoOffers(
+        googleResult.topOffers, amazonListings, {merchantName},
+    ),
+    matchedProductId: googleResult.matchedProductId,
+  };
+}
+
 // Runs every day at 9:00 AM with extended timeout for concurrent processing
 exports.checkPricesDaily = onSchedule({
   schedule: "0 9 * * *",
@@ -1115,7 +1491,7 @@ exports.checkWishlistPricesDaily = onSchedule({
  * @return {Promise<{topOffers: Array, matchedProductId: ?string}>}
  * An object containing the top unique listings and the resolved product ID.
  */
-async function fetchWishlistLowestPrices(
+async function fetchGoogleShoppingWishlistPrices(
     keyword, productId, blacklistedProductIds,
     locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
@@ -1326,6 +1702,45 @@ async function fetchWishlistLowestPrices(
   }
 }
 
+/**
+ * Combines fetchGoogleShoppingWishlistPrices's offers with a direct Amazon
+ * search, the same way fetchBestMarketPrice does for receipt items.
+ * @param {string} keyword - The product title or brand to search for.
+ * @param {?string} productId - The cached productID of the item,
+ * or null if not yet resolved.
+ * @param {Array<string>} blacklistedProductIds - Any product IDs that
+ * were incorrectly matched.
+ * @param {number} [locationCode=2840] - The location code for search.
+ * @param {string} [languageCode="en"] - The language code for search.
+ * @param {boolean} [includeAmazon=false] - Whether to also search Amazon
+ * (opt-in -- see fetchBestMarketPrice's own doc for why this defaults off).
+ * @return {Promise<{topOffers: Array, matchedProductId: ?string}>}
+ */
+async function fetchWishlistLowestPrices(
+    keyword, productId, blacklistedProductIds,
+    locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
+    includeAmazon = false,
+) {
+  const [googleResult, amazonListings] = await Promise.all([
+    fetchGoogleShoppingWishlistPrices(
+        keyword, productId, blacklistedProductIds,
+        locationCode, languageCode,
+    ),
+    includeAmazon ?
+      fetchAmazonListings(
+          keyword, locationCode, languageCode, blacklistedProductIds,
+      ) :
+      Promise.resolve([]),
+  ]);
+
+  return {
+    topOffers: mergeAmazonIntoOffers(
+        googleResult.topOffers, amazonListings, {maxOthers: 5},
+    ),
+    matchedProductId: googleResult.matchedProductId,
+  };
+}
+
 exports.processUserPrices = onTaskDispatched({
   retryConfig: {
     maxAttempts: 3,
@@ -1346,6 +1761,7 @@ exports.processUserPrices = onTaskDispatched({
 
   const userData = userDoc.data();
   const userFcmToken = userData.fcmToken;
+  const includeAmazon = userData.searchIncludeAmazon === true;
   const {locationCode, languageCode} =
     await resolveUserLocationAndLanguage({}, userId);
 
@@ -1429,7 +1845,7 @@ exports.processUserPrices = onTaskDispatched({
       fetchBestMarketPrice(
           searchKeyword, purchasePrice, merchantName,
           productId, blacklistedProductIds,
-          locationCode, languageCode,
+          locationCode, languageCode, includeAmazon,
       );
 
       const topListings = result.topOffers;
@@ -1560,6 +1976,7 @@ exports.processUserWishlistPrices = onTaskDispatched({
 
   const userDoc = await db.collection("users").doc(userId).get();
   if (!userDoc.exists) return;
+  const includeAmazon = userDoc.data().searchIncludeAmazon === true;
 
   const {locationCode, languageCode} =
     await resolveUserLocationAndLanguage({}, userId);
@@ -1587,7 +2004,7 @@ exports.processUserWishlistPrices = onTaskDispatched({
       const result = await
       fetchWishlistLowestPrices(searchQuery,
           itemData.productId, itemData.blacklistedProductIds || [],
-          locationCode, languageCode);
+          locationCode, languageCode, includeAmazon);
 
       const top5UniqueOffers = result.topOffers;
       const resolvedProductId = result.matchedProductId;
@@ -2410,7 +2827,11 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
 exports.searchProductsWithDataForSeo = onCall({
   cors: true,
   maxInstances: 10,
-  timeoutSeconds: 90,
+  // 120s to cover fetchAmazonListings' full Live-request budget (opted
+  // into via the Settings disclaimer), plus ~30s of headroom for Google
+  // Shopping (which normally finishes well within that) and the final
+  // merge/response step.
+  timeoutSeconds: 150,
   memory: "512MiB",
 }, async (request) => {
   if (!request.auth) {
@@ -2418,70 +2839,110 @@ exports.searchProductsWithDataForSeo = onCall({
   }
   const userId = request.auth.uid;
   const {query, merchant, brand} = request.data;
+  // Which sources to search. Google defaults on (fast, existing
+  // behavior) unless explicitly turned off. Amazon defaults OFF unless
+  // explicitly requested -- it's an opt-in the client gates behind a
+  // disclaimer (Settings > Product Search Sources), because DataForSEO's
+  // Amazon Live lookup is genuinely slow: confirmed via direct testing at
+  // 25-40+ seconds depending on keyword length, not a bug or a queue
+  // issue. Defaulting Amazon off keeps existing/older app builds (which
+  // never send this field) fast, exactly as before this feature existed.
+  const includeGoogleShopping = request.data.includeGoogleShopping !== false;
+  const includeAmazon = request.data.includeAmazon === true;
   const {locationCode, languageCode} =
     await resolveUserLocationAndLanguage(request.data, userId);
 
   const searchQuery = brand ? `${brand} ${query}` : query;
   console.log(`searchProductsWithDataForSeo query: "${searchQuery}", ` +
     `merchant: "${merchant}", location_code: ${locationCode}, ` +
-    `language_code: ${languageCode}`);
+    `language_code: ${languageCode}, includeGoogleShopping: ` +
+    `${includeGoogleShopping}, includeAmazon: ${includeAmazon}`);
 
   const auth = DATAFORSEO_AUTH;
 
-  try {
-    const postResponse = await axios.post(
-        "https://api.dataforseo.com/v3/merchant/google/products/task_post",
-        [{
-          keyword: searchQuery,
-          location_code: locationCode,
-          language_code: languageCode,
-          depth: 80,
-          priority: 2,
-        }], {auth},
-    );
+  // Kick off the Amazon search in parallel (when requested) -- it doesn't
+  // depend on the Google Shopping search below, so most of its own time
+  // overlaps with Google's rather than adding to it. fetchAmazonListings
+  // uses DataForSEO's Live endpoint (a single synchronous request, no
+  // task queue -- see its own comments), which is far more predictable
+  // than the old Standard/queue approach but still involves a live crawl
+  // on DataForSEO's end. The user explicitly opted into this wait via the
+  // Settings disclaimer, so this gets the full 60s budget rather than the
+  // tighter cap a non-consenting call would need.
+  const amazonPromise = includeAmazon ?
+    fetchAmazonListings(searchQuery, locationCode, languageCode, [], 120000) :
+    Promise.resolve([]);
 
-    const taskId = postResponse.data.tasks[0].id;
-    console.log(`DataForSEO products task created: ${taskId}`);
-
-    let attempts = 0;
-    const maxAttempts = 10;
-    let delay = 3000;
-    let taskCompleted = false;
-    let taskResult = null;
-
-    while (attempts < maxAttempts && !taskCompleted) {
-      await new Promise((resolve) => setTimeout(resolve, delay));
-      console.log(`Polling attempt ${attempts + 1} for task ID: ${taskId}`);
-
-      const getResponse = await axios.get(
-          "https://api.dataforseo.com/v3/merchant/google/" +
-          `products/task_get/advanced/${taskId}`,
-          {auth},
+  let googleItems = [];
+  if (!includeGoogleShopping) {
+    console.log("searchProductsWithDataForSeo: Google Shopping disabled " +
+      "by user preference, skipping.");
+  } else {
+    try {
+      const postResponse = await axios.post(
+          "https://api.dataforseo.com/v3/merchant/google/products/task_post",
+          [{
+            keyword: searchQuery,
+            location_code: locationCode,
+            language_code: languageCode,
+            depth: 80,
+            priority: 2,
+          }], {auth},
       );
 
-      const taskObj = getResponse.data && getResponse.data.tasks &&
+      const taskId = postResponse.data.tasks[0].id;
+      console.log(`DataForSEO products task created: ${taskId}`);
+
+      let attempts = 0;
+      const maxAttempts = 10;
+      let delay = 3000;
+      let taskCompleted = false;
+      let taskResult = null;
+
+      while (attempts < maxAttempts && !taskCompleted) {
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        console.log(`Polling attempt ${attempts + 1} for task ID: ${taskId}`);
+
+        const getResponse = await axios.get(
+            "https://api.dataforseo.com/v3/merchant/google/" +
+          `products/task_get/advanced/${taskId}`,
+            {auth},
+        );
+
+        const taskObj = getResponse.data && getResponse.data.tasks &&
         getResponse.data.tasks[0];
-      if (taskObj && taskObj.status_code === 20000 &&
+        if (taskObj && taskObj.status_code === 20000 &&
         taskObj.result && taskObj.result.length > 0) {
-        taskCompleted = true;
-        taskResult = taskObj.result;
-        break;
+          taskCompleted = true;
+          taskResult = taskObj.result;
+          break;
+        }
+
+        attempts++;
+        // Increase by 1.5x, cap max delay at 10 seconds
+        delay = Math.min(delay * 1.5, 10000);
       }
 
-      attempts++;
-      // Increase by 1.5x, cap max delay at 10 seconds
-      delay = Math.min(delay * 1.5, 10000);
+      if (taskCompleted && taskResult) {
+        googleItems = taskResult[0].items || [];
+      } else {
+        console.log(
+            "DataForSEO products task timed out or returned no results.",
+        );
+      }
+    } catch (error) {
+      // Don't let a Google Shopping failure hide Amazon results below --
+      // just log it and continue with an empty Google set.
+      console.error(
+          "searchProductsWithDataForSeo Google search failed:", error,
+      );
     }
+  }
 
-    if (!taskCompleted || !taskResult) {
-      console.log("DataForSEO products task timed out or returned no results.");
-      return {text: JSON.stringify([])};
-    }
-
-    const items = taskResult[0].items || [];
-    console.log(`DataForSEO returned ${items.length} items`);
+  try {
+    console.log(`DataForSEO returned ${googleItems.length} items`);
     const allValidProducts = [];
-    for (const item of items) {
+    for (const item of googleItems) {
       const productId = item.product_id || item.asin || item.item_id;
       if (!productId) continue;
 
@@ -2507,26 +2968,46 @@ exports.searchProductsWithDataForSeo = onCall({
       });
     }
 
-    let merchantProduct = null;
-    const otherProducts = [];
-
-    if (merchant) {
-      for (const prod of allValidProducts) {
-        if (!merchantProduct && matchesMerchant(prod.seller, merchant)) {
-          console.log(`Found merchant product: ${prod.title}
-            ${prod.productId}`);
-          merchantProduct = prod;
-        } else {
-          otherProducts.push(prod);
-        }
-      }
-    } else {
-      otherProducts.push(...allValidProducts);
+    const amazonListings = await amazonPromise;
+    for (const listing of amazonListings) {
+      if (!listing.image_url) continue;
+      allValidProducts.push({
+        productId: listing.asin,
+        title: listing.title || query,
+        imageUrl: listing.image_url,
+        price: listing.base_price,
+        merchant: "Amazon",
+        seller: "Amazon",
+      });
     }
 
-    const validProducts = merchantProduct ?
-        [merchantProduct, ...otherProducts].slice(0, 10) :
-        otherProducts.slice(0, 10);
+    // Reserve guaranteed slots for the merchant match and the Amazon
+    // listing, the same way fetchBestMarketPrice/fetchWishlistLowestPrices
+    // pin their own merchant/trusted results -- otherwise Amazon's single
+    // entry (always pushed last, above) gets buried behind a Google
+    // Shopping search at depth 80, which routinely returns 10+ items on
+    // its own, and never survives the slice(0, 10) below.
+    let merchantProduct = null;
+    let amazonProduct = null;
+    const otherProducts = [];
+
+    for (const prod of allValidProducts) {
+      if (merchant && !merchantProduct &&
+          matchesMerchant(prod.seller, merchant)) {
+        console.log(`Found merchant product: ${prod.title}
+            ${prod.productId}`);
+        merchantProduct = prod;
+      } else if (!amazonProduct &&
+          (prod.seller || "").toLowerCase().includes("amazon")) {
+        amazonProduct = prod;
+      } else {
+        otherProducts.push(prod);
+      }
+    }
+
+    const pinnedProducts = [merchantProduct, amazonProduct].filter(Boolean);
+    const validProducts =
+      [...pinnedProducts, ...otherProducts].slice(0, 10);
 
     console.log(`Found ${validProducts.length} valid products after filtering`);
     return {text: JSON.stringify(validProducts)};
@@ -2539,7 +3020,10 @@ exports.searchProductsWithDataForSeo = onCall({
 exports.checkSingleProductPrice = onCall({
   cors: true,
   maxInstances: 10,
-  timeoutSeconds: 90,
+  // Same 150s reasoning as searchProductsWithDataForSeo -- covers
+  // fetchAmazonListings' full 2-minute Amazon budget (when the user has
+  // opted in) plus headroom for Google Shopping and the FCM send.
+  timeoutSeconds: 150,
   memory: "512MiB",
 }, async (request) => {
   if (!request.auth) {
@@ -2568,6 +3052,8 @@ exports.checkSingleProductPrice = onCall({
     userRef.get(),
   ]);
   const userFcmToken = userDoc.exists ? userDoc.data().fcmToken : null;
+  const includeAmazon = userDoc.exists &&
+    userDoc.data().searchIncludeAmazon === true;
 
   if (!receiptDoc.exists) {
     throw new HttpsError("not-found", "Receipt document not found.");
@@ -2615,6 +3101,7 @@ exports.checkSingleProductPrice = onCall({
         blacklistedProductIds,
         locationCode,
         languageCode,
+        includeAmazon,
     );
 
     const topListings = result.topOffers || [];
