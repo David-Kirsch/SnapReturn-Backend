@@ -1920,7 +1920,7 @@ async function fetchGoogleShoppingWishlistPrices(
 
         const orderedTopListings = Array.from(uniqueRetailersMap.values())
             .sort((a, b) => a.base_price - b.base_price)
-            .slice(0, 5);
+            .slice(0, 10);
 
         return {
           topOffers: orderedTopListings,
@@ -2280,16 +2280,16 @@ exports.processUserWishlistPrices = onTaskDispatched({
           itemData.blacklistedProductIds || [],
           locationCode, languageCode);
 
-      const top5UniqueOffers = result.topOffers;
+      const topUniqueOffers = result.topOffers;
 
-      if (top5UniqueOffers && top5UniqueOffers.length > 0) {
+      if (topUniqueOffers && topUniqueOffers.length > 0) {
         await itemDoc.ref.update({
-          topPrices: top5UniqueOffers,
+          topPrices: topUniqueOffers,
           productId: result.matchedProductId || null,
           pricesCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         console.log(`Updated wishlist item ${itemDoc.id} with
-            ${top5UniqueOffers.length} offers.`);
+            ${topUniqueOffers.length} offers.`);
       } else {
         console.log(`No valid market listings found for
             wishlist item: ${searchQuery}`);
