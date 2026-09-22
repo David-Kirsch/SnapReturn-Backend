@@ -381,18 +381,53 @@ function slugify(value) {
 }
 
 /**
- * Strips a trailing parenthetical variant qualifier (color, size, etc.) from
- * an item name before it's used as a cache key or research query, so
- * "Breliio Storm (Steel Gray)" and "Breliio Storm (Eclipse Black)" collapse
+ * Strips a single trailing variant qualifier (color, size, condition, etc.)
+ * from an item name before it's used as a cache key or research query, so
+ * "Breliio Storm - Steel Gray" and "Breliio Storm - Eclipse Black" collapse
  * to the same underlying product. A manufacturer's warranty term essentially
  * never varies by color/size variant, so treating them as separate items
  * just multiplies live calls and risks two differently-worded answers for
  * what is really the same policy.
+ *
+ * Handles two formats, since real item names use both: a trailing
+ * parenthetical ("Product (Eclipse Black)") and a trailing " - Qualifier" /
+ * " – Qualifier" / " — Qualifier" (hyphen, en dash, or em dash --
+ * confirmed against a real item name that used this format, not the
+ * parenthetical one the original version of this function only handled).
+ * The dash-qualifier match is capped at a single short trailing segment so
+ * it doesn't eat a genuinely multi-part title or a product name that
+ * legitimately contains a dash of its own.
+ *
+ * Guarded against EXCLUDED_TERMS (refurbished, open box, renewed, ...): a
+ * qualifier naming the item's condition is NOT a collapsible variant --
+ * those routinely carry a different (or no) manufacturer warranty than a
+ * new unit, so a name like "Breliio Storm - Refurbished" is left as-is
+ * rather than merged into the same cache entry as a new one.
  * @param {string} name - Raw item name.
- * @return {string} Name with a single trailing parenthetical stripped.
+ * @return {string} Name with a single trailing variant qualifier stripped,
+ * or the (punctuation-trimmed) original if no qualifier was found or it
+ * named a condition.
  */
 function stripVariantSuffix(name) {
-  return String(name || "").replace(/\s*\([^)]*\)\s*$/, "").trim();
+  // Trailing punctuation (a stray "." or "," from receipt OCR, or just
+  // extra whitespace) prevents the match entirely if left in place, since
+  // the patterns below anchor to the very end of the string.
+  const trimmed = String(name || "").replace(/[\s.,]+$/, "").trim();
+
+  let match = trimmed.match(/^(.+?)\s*\([^)]*\)$/);
+  if (!match) {
+    match = trimmed.match(
+        /^(.+?)\s+[-\u2013\u2014]\s+([^-\u2013\u2014()]{1,40})$/,
+    );
+  }
+  if (!match) return trimmed;
+
+  const base = match[1].trim();
+  const qualifier = trimmed.slice(base.length).toLowerCase();
+  if (!base || EXCLUDED_TERMS.some((term) => qualifier.includes(term))) {
+    return trimmed;
+  }
+  return base;
 }
 
 /**
@@ -769,20 +804,33 @@ function matchesMerchant(sellerStr, merchantStr) {
 }
 
 /**
- * Searches Amazon directly via DataForSEO's merchant/amazon/products
- * endpoint and returns the single cheapest valid listing (or none), in the
- * same {base_price, seller_name, url, title} shape the Google Shopping
- * pipeline uses, so it can be merged into an existing offers list with
- * mergeAmazonIntoOffers. Amazon has no product_id resolution step the way
- * Google Shopping does here -- one keyword search already returns priced,
- * ranked listings, so this is a single request/poll, not a two-phase one.
- * @param {string} keyword - The product title or brand to search for.
- * @param {number} [locationCode] - The location code for search.
- * @param {string} [languageCode] - The language code for search.
- * @param {Array<string>} [blacklistedProductIds] - ASINs to skip (e.g. a
- * previously wrong re-match).
- * @return {Promise<Array<Object>>} 0 or 1 normalized Amazon listing.
+ * True when a Google Shopping seller string names a specific marketplace
+ * platform's third-party listing -- e.g. "Walmart - ABC Trading Co." or
+ * "Amazon - Sold by XYZ" -- as opposed to a direct seller's own name
+ * followed by an unrelated qualifier Google also renders with a " - "
+ * separator, such as "Breliio - New account" (the brand's own storefront,
+ * just newly registered on Google Shopping). Only counts it as
+ * third-party when the text before the dash actually matches a known
+ * marketplace platform (TRUSTED_RETAILERS) -- a dash anywhere else in the
+ * seller string is left alone, so a brand's own listing doesn't get
+ * silently excluded just because Google appended a badge to its name.
+ * @param {string} seller - Raw seller/seller_name string from DataForSEO.
+ * @return {boolean} True if this looks like a marketplace third-party
+ * listing rather than a first-party seller.
  */
+function isMarketplaceThirdPartySeller(seller) {
+  const lower = (seller || "").toLowerCase();
+  const dashIndex = lower.indexOf(" - ");
+  if (dashIndex === -1) return false;
+  const platformPart = lower.slice(0, dashIndex).trim();
+  return TRUSTED_RETAILERS.some((r) => {
+    const platform = r.toLowerCase();
+    return platformPart === platform ||
+        platformPart.startsWith(`${platform} `) ||
+        platformPart.startsWith(`${platform}.`);
+  });
+}
+
 // Generic filler words that show up in both a genuine product title and an
 // unrelated accessory's title (accessories are SEO'd to mention the exact
 // product they're "compatible with"), so they carry no discriminating
@@ -879,7 +927,7 @@ function titleRelevanceScore(keyword, title) {
 async function fetchAmazonRawItems(
     keyword, locationCode = DEFAULT_LOCATION_CODE,
     languageCode = DEFAULT_LANGUAGE_CODE, blacklistedProductIds = [],
-    requestTimeoutMs = 120000,
+    requestTimeoutMs = 150000,
 ) {
   const auth = DATAFORSEO_AUTH;
 
@@ -1048,7 +1096,7 @@ async function fetchAmazonListings(
  */
 async function fetchAmazonByAsin(
     asin, locationCode = DEFAULT_LOCATION_CODE,
-    languageCode = DEFAULT_LANGUAGE_CODE, requestTimeoutMs = 120000,
+    languageCode = DEFAULT_LANGUAGE_CODE, requestTimeoutMs = 150000,
 ) {
   if (!asin) return null;
   const auth = DATAFORSEO_AUTH;
@@ -1060,6 +1108,14 @@ async function fetchAmazonByAsin(
     );
     return null;
   }
+
+  // Live is a real-time crawl of Amazon's own page, not a cached lookup,
+  // so its latency varies request to request (observed anywhere from a
+  // few seconds up to 70-80+ seconds for the same ASIN). Track how long
+  // each call actually takes so a future empty/failed result can be
+  // diagnosed as "timed out" vs. "got a response but it was unusable"
+  // instead of guessing.
+  const requestStartedAt = Date.now();
 
   try {
     const liveResponse = await axios.post(
@@ -1073,15 +1129,25 @@ async function fetchAmazonByAsin(
           timeout: requestTimeoutMs,
         },
     );
+    const elapsedMs = Date.now() - requestStartedAt;
 
     const task = liveResponse.data && liveResponse.data.tasks &&
       liveResponse.data.tasks[0];
+    // DataForSEO's own self-reported processing time for this task (e.g.
+    // "73.7145 sec."), independent of our elapsedMs -- a real Live crawl
+    // of an Amazon product page has consistently taken tens of seconds
+    // in every confirmed-successful call we've seen, so a task.time far
+    // below that alongside a "successful" status_code is itself a signal
+    // that this wasn't a genuine fresh crawl.
+    const dfsReportedTime = task && task.time;
     if (!task || task.status_code !== 20000 || !task.result ||
         task.result.length === 0) {
       console.log(
-          `Amazon ASIN lookup for "${asin}" did not return results: ` +
+          `Amazon ASIN lookup for "${asin}" did not return results ` +
+          `(${elapsedMs}ms, DataForSEO-reported time=${dfsReportedTime}): ` +
           `status_code=${task && task.status_code}, ` +
-          `status_message=${task && task.status_message}`,
+          `status_message=${task && task.status_message}, ` +
+          `result_count=${task && task.result_count}`,
       );
       return null;
     }
@@ -1090,16 +1156,38 @@ async function fetchAmazonByAsin(
     // its own variations nested under result[0].items (unlike the
     // keyword-search endpoint, where result[0].items are the search
     // hits) -- see DataForSEO's merchant/amazon/asin/live/advanced docs.
+    // check_url lives on result[0] itself (the URL used to fetch this
+    // ASIN's page), NOT on each entry in items[] -- confirmed against a
+    // real response, where no item carried a check_url field at all. That
+    // meant this filter's "it.check_url" was always falsy, so it always
+    // fell through to the "no usable item" branch regardless of price or
+    // availability -- the direct-ASIN path never returned a real result.
+    const resultCheckUrl = task.result[0].check_url;
     const items = task.result[0].items || [];
     const item = items.find((it) => it.is_available !== false &&
-      typeof it.price_from === "number" && it.price_from > 0 &&
-      it.check_url) || items[0];
+      typeof it.price_from === "number" && it.price_from > 0) || items[0];
 
     if (!item || typeof item.price_from !== "number" ||
-        item.price_from <= 0 || !item.check_url) {
+        item.price_from <= 0 || !resultCheckUrl) {
+      // Capture exactly what came back so this is diagnosable without
+      // guessing next time: how many items, and the shape of the first
+      // couple -- is_available/price_from are the fields the filter above
+      // requires (check_url is validated once, at the result level, via
+      // resultCheckUrl above) -- so seeing which is missing (or that
+      // items itself was empty) tells us whether this was a real
+      // "nothing in stock" result or something else.
+      const itemsSummary = items.slice(0, 3).map((it) => ({
+        asin: it.data_asin,
+        is_available: it.is_available,
+        price_from: it.price_from,
+      }));
       console.log(
           `Amazon ASIN lookup for "${asin}" returned no usable item ` +
-          `(out of stock, or missing a price/url).`,
+          `(out of stock, or missing a price/url) after ${elapsedMs}ms ` +
+          `(DataForSEO-reported time=${dfsReportedTime}, ` +
+          `result_count=${task.result_count}, items=${items.length}, ` +
+          `has_check_url=${Boolean(resultCheckUrl)}, ` +
+          `itemsSummary=${JSON.stringify(itemsSummary)}).`,
       );
       return null;
     }
@@ -1107,14 +1195,18 @@ async function fetchAmazonByAsin(
     return {
       base_price: item.price_from,
       seller_name: "Amazon",
-      url: item.check_url,
+      url: resultCheckUrl,
       title: item.title || "",
       image_url: item.image_url || null,
       source: "amazon",
       asin: asin,
     };
   } catch (error) {
-    console.error(`fetchAmazonByAsin Failed for "${asin}":`, error);
+    const elapsedMs = Date.now() - requestStartedAt;
+    console.error(
+        `fetchAmazonByAsin Failed for "${asin}" after ${elapsedMs}ms:`,
+        error,
+    );
     return null;
   }
 }
@@ -1137,7 +1229,7 @@ async function fetchAmazonByAsin(
  */
 async function fetchAmazonOffer(
     keyword, amazonAsin, locationCode, languageCode, blacklistedProductIds,
-    requestTimeoutMs = 120000,
+    requestTimeoutMs = 150000,
 ) {
   if (amazonAsin) {
     const listing = await fetchAmazonByAsin(
@@ -1153,79 +1245,6 @@ async function fetchAmazonOffer(
       keyword, locationCode, languageCode, blacklistedProductIds,
       requestTimeoutMs,
   );
-}
-
-/**
- * Merges directly-fetched Amazon listings into an existing set of
- * Google-Shopping-sourced offers, deduplicating by seller (keeping the
- * cheaper price when both sources surfaced the same retailer) and
- * re-applying the ordering the caller already uses.
- * @param {Array<Object>} existingOffers - Offers from the Google pipeline,
- * each shaped {base_price, seller_name, url, ...}.
- * @param {Array<Object>} amazonListings - 0+ listings in the same shape,
- * from fetchAmazonListings.
- * @param {Object} [options]
- * @param {?string} [options.merchantName] - When set, a listing matching
- * this merchant is pinned first (mirrors fetchBestMarketPrice's own
- * merchant-match precedence); when omitted, offers are just sorted by
- * price (mirrors fetchWishlistLowestPrices, which has no merchant to pin).
- * @param {number} [options.maxOthers] - How many non-merchant offers to
- * keep after sorting.
- * @return {Array<Object>} The merged, re-sorted, re-capped offers list.
- */
-function mergeAmazonIntoOffers(existingOffers, amazonListings, options = {}) {
-  if (!amazonListings || amazonListings.length === 0) return existingOffers;
-
-  const {merchantName = null, maxOthers = 3} = options;
-  const combined = [...existingOffers, ...amazonListings];
-
-  // Dedupe by seller -- e.g. Google's own sellers data may have already
-  // surfaced "Amazon" as a seller for this product from a separate run.
-  const uniqueBySeller = new Map();
-  for (const offer of combined) {
-    const key = (offer.seller_name || offer.seller || "")
-        .toLowerCase().trim();
-    const existing = uniqueBySeller.get(key);
-    if (!existing || offer.base_price < existing.base_price) {
-      uniqueBySeller.set(key, offer);
-    }
-  }
-  const deduped = Array.from(uniqueBySeller.values());
-
-  if (!merchantName) {
-    return deduped.sort((a, b) => a.base_price - b.base_price)
-        .slice(0, maxOthers);
-  }
-
-  let merchantListing = null;
-  const otherListings = [];
-  for (const offer of deduped) {
-    const sellerName = offer.seller_name || offer.seller || "";
-    if (!merchantListing && matchesMerchant(sellerName, merchantName)) {
-      merchantListing = offer;
-    } else {
-      otherListings.push(offer);
-    }
-  }
-
-  otherListings.sort((a, b) => {
-    const aSeller = (a.seller_name || a.seller || "").toLowerCase();
-    const bSeller = (b.seller_name || b.seller || "").toLowerCase();
-    const aIsTrusted = TRUSTED_RETAILERS.some(
-        (r) => aSeller.includes(r.toLowerCase()),
-    );
-    const bIsTrusted = TRUSTED_RETAILERS.some(
-        (r) => bSeller.includes(r.toLowerCase()),
-    );
-    if (aIsTrusted && !bIsTrusted) return -1;
-    if (!aIsTrusted && bIsTrusted) return 1;
-    if (a.base_price !== b.base_price) return a.base_price - b.base_price;
-    return 0;
-  });
-
-  const topOtherListings = otherListings.slice(0, maxOthers);
-  return merchantListing ?
-      [merchantListing, ...topOtherListings] : topOtherListings;
 }
 
 /**
@@ -1251,6 +1270,12 @@ async function fetchGoogleShoppingBestPrice(
   const auth = DATAFORSEO_AUTH;
 
   let extractedProductId = productId;
+  // Set only when Phase 1 resolves a product_id via an exact match against
+  // the purchase retailer (branch 1 below), with a usable price+url on that
+  // same matched item -- used as a fallback offer below when Phase 2 (the
+  // live sellers lookup) can't confirm a current listing for this retailer.
+  let matchedFromPurchaseRetailer = false;
+  let phase1FallbackOffer = null;
 
   try {
     if (!extractedProductId) {
@@ -1312,7 +1337,7 @@ async function fetchGoogleShoppingBestPrice(
             matchedItem = items.find((item) => {
               const seller = item.seller || item.seller_name || "";
               const title = (item.title || "").toLowerCase();
-              const isCleanSeller = !seller.toLowerCase().includes(" - ");
+              const isCleanSeller = !isMarketplaceThirdPartySeller(seller);
               const isNotBlacklisted = item.product_id &&
                     !blacklistedProductIds.includes(item.product_id);
 
@@ -1324,6 +1349,7 @@ async function fetchGoogleShoppingBestPrice(
                            item.product_id && isNotRefurbished &&
                            isCleanSeller && isNotBlacklisted;
             });
+            if (matchedItem) matchedFromPurchaseRetailer = true;
           }
 
           // 2. Fallback: any trusted retailer from the list
@@ -1335,7 +1361,7 @@ async function fetchGoogleShoppingBestPrice(
               const isTrusted = TRUSTED_RETAILERS.some((r) =>
                 seller.includes(r.toLowerCase()),
               );
-              const isCleanSeller = !seller.includes(" - ");
+              const isCleanSeller = !isMarketplaceThirdPartySeller(seller);
               const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
                 title.includes(term.toLowerCase()),
               );
@@ -1359,6 +1385,38 @@ async function fetchGoogleShoppingBestPrice(
                 `Found product_id:
                   ${extractedProductId} via fallback matching.`,
             );
+
+            // Phase 1's own search result already carries a price and a
+            // link (shopping_url/check_url -- Google Shopping's own page
+            // for it, since this endpoint's "url" field is deprecated
+            // and always null) for the matched item. It's not a live
+            // current-seller offer the way Phase 2's is, but only ever
+            // used below when Phase 2 comes back empty for this retailer
+            // -- so the user at least sees a real price and "we're
+            // monitoring this" immediately, instead of nothing, on the
+            // very first check for a brand-new item. Restricted to a
+            // match found via branch 1 above (the exact purchase
+            // retailer) -- branches 2/3 can resolve a valid product_id
+            // from a DIFFERENT seller entirely, whose price wouldn't
+            // reflect what this item actually costs at the retailer the
+            // user bought it from.
+            if (matchedFromPurchaseRetailer) {
+              const phase1Price = matchedItem.price ||
+                matchedItem.base_price || matchedItem.total_price || null;
+              const phase1Url = matchedItem.shopping_url ||
+                matchedItem.check_url || matchedItem.url || null;
+              if (typeof phase1Price === "number" && phase1Price > 0 &&
+                  phase1Url) {
+                phase1FallbackOffer = {
+                  base_price: phase1Price,
+                  seller_name: matchedItem.seller ||
+                    matchedItem.seller_name || merchantName,
+                  url: phase1Url,
+                  title: matchedItem.title || keyword,
+                  source: "google",
+                };
+              }
+            }
           }
         }
       }
@@ -1433,7 +1491,7 @@ async function fetchGoogleShoppingBestPrice(
         if (isBlacklisted) return false;
 
         const isMarketplaceThirdParty =
-            lowerSeller.includes(" - ");
+            isMarketplaceThirdPartySeller(lowerSeller);
         const isFirstParty = !isMarketplaceThirdParty;
         const title = (taskResultP2[0].title || item.title || "")
             .toLowerCase();
@@ -1479,8 +1537,15 @@ async function fetchGoogleShoppingBestPrice(
             )) || null;
         }
 
+        // Phase 2 completed but found no *current* listing for this
+        // retailer specifically -- fall back to Phase 1's own price for
+        // the matched item (see phase1FallbackOffer above) so the user
+        // still sees a real price and this is still recognized as
+        // "monitoring", instead of an empty result on what may just be
+        // a brand-new item Phase 2's sellers index hasn't caught up to yet.
         const topOffers = merchantName ?
-            (merchantListing ? [merchantListing] : []) :
+            (merchantListing ? [merchantListing] :
+              (phase1FallbackOffer ? [phase1FallbackOffer] : [])) :
             uniqueListings
                 .sort((a, b) => a.base_price - b.base_price)
                 .slice(0, 3);
@@ -1492,9 +1557,17 @@ async function fetchGoogleShoppingBestPrice(
       }
     }
 
+    // Phase 2 either never completed (polling exhausted) or came back with
+    // zero listings that passed filtering at all. extractedProductId is
+    // still preserved here when Phase 1 resolved one -- same reasoning as
+    // the comment above: it's a validated Google catalog entry, so losing
+    // it here would force a full Phase 1 re-search next time purely
+    // because Phase 2 had a bad run. phase1FallbackOffer likewise still
+    // applies here, gated the same way (only ever set when Phase 1 matched
+    // the exact purchase retailer with a usable price+url).
     return {
-      topOffers: [],
-      matchedProductId: null,
+      topOffers: phase1FallbackOffer ? [phase1FallbackOffer] : [],
+      matchedProductId: extractedProductId || null,
     };
   } catch (error) {
     console.error("DataForSEO Two-Step Price Check Failed:", error);
@@ -1813,7 +1886,7 @@ async function fetchGoogleShoppingWishlistPrices(
         if (isBlacklisted) return false;
 
         const isMarketplaceThirdParty =
-          lowerSeller.includes(" - ");
+          isMarketplaceThirdPartySeller(lowerSeller);
         const isFirstParty = !isMarketplaceThirdParty;
         const title = (taskResultW2[0].title || item.title || "")
             .toLowerCase();
@@ -1870,60 +1943,55 @@ async function fetchGoogleShoppingWishlistPrices(
 }
 
 /**
- * Combines fetchGoogleShoppingWishlistPrices's offers with a direct Amazon
- * search. Unlike fetchBestMarketPrice (receipt items, single retailer
- * only), a wishlist item has no purchase merchant to anchor to -- the
- * whole point is finding the best price anywhere -- so this always
- * searches both sources and tracks googleProductId/amazonAsin
- * independently, since either or both may resolve for a given item.
+ * Fetches current prices for a wishlist item from whichever single
+ * retailer the user chose when adding it (see WishlistItem's source
+ * field, set from the retailer picker in the add-item search flow) --
+ * mirrors fetchBestMarketPrice's single-retailer design for receipt
+ * items, just anchored to the user's chosen retailer instead of a
+ * purchase merchant.
  * @param {string} keyword - The product title or brand to search for.
- * @param {?string} googleProductId - The cached Google product_id for
- * this item, or null/undefined if not yet resolved.
- * @param {?string} amazonAsin - The cached Amazon ASIN for this item, or
- * null/undefined if not yet resolved.
+ * @param {string} source - "amazon" or "google" (anything else falls
+ * back to "google").
+ * @param {?string} productId - The cached product id/ASIN for this item,
+ * or null/undefined if not yet resolved.
  * @param {Array<string>} blacklistedProductIds - Any product IDs that
  * were incorrectly matched.
  * @param {number} [locationCode=2840] - The location code for search.
  * @param {string} [languageCode="en"] - The language code for search.
- * @return {Promise<{topOffers: Array, matchedGoogleProductId: ?string,
- * matchedAmazonAsin: ?string}>}
+ * @return {Promise<{topOffers: Array, matchedProductId: ?string}>}
  */
 async function fetchWishlistLowestPrices(
-    keyword, googleProductId, amazonAsin, blacklistedProductIds,
+    keyword, source, productId, blacklistedProductIds,
     locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
-  const [googleResult, amazonListings] = await Promise.all([
-    fetchGoogleShoppingWishlistPrices(
-        keyword, googleProductId, blacklistedProductIds,
-        locationCode, languageCode,
-    ).then((result) => {
-      if (result.topOffers.length === 0 && googleProductId) {
-        // Same self-heal as fetchBestMarketPrice: don't let a stale or
-        // cross-source cached product id fail the same way forever.
-        console.log(
-            `Cached googleProductId ${googleProductId} yielded no ` +
-            `offers for "${keyword}"; retrying with a fresh search.`,
-        );
-        return fetchGoogleShoppingWishlistPrices(
-            keyword, null, blacklistedProductIds, locationCode, languageCode,
-        );
-      }
-      return result;
-    }),
-    fetchAmazonOffer(
-        keyword, amazonAsin, locationCode, languageCode,
+  if (source === "amazon") {
+    const amazonListings = await fetchAmazonOffer(
+        keyword, productId, locationCode, languageCode,
         blacklistedProductIds,
-    ),
-  ]);
+    );
+    return {
+      topOffers: amazonListings,
+      matchedProductId: amazonListings.length > 0 ?
+        amazonListings[0].asin : null,
+    };
+  }
 
-  return {
-    topOffers: mergeAmazonIntoOffers(
-        googleResult.topOffers, amazonListings, {maxOthers: 5},
-    ),
-    matchedGoogleProductId: googleResult.matchedProductId,
-    matchedAmazonAsin: amazonListings.length > 0 ?
-      amazonListings[0].asin : (amazonAsin || null),
-  };
+  const result = await fetchGoogleShoppingWishlistPrices(
+      keyword, productId, blacklistedProductIds,
+      locationCode, languageCode,
+  );
+  if (result.topOffers.length === 0 && productId) {
+    // Same self-heal as fetchBestMarketPrice: don't let a stale cached
+    // product id fail the same way forever.
+    console.log(
+        `Cached productId ${productId} yielded no offers for ` +
+        `"${keyword}"; retrying with a fresh search.`,
+    );
+    return fetchGoogleShoppingWishlistPrices(
+        keyword, null, blacklistedProductIds, locationCode, languageCode,
+    );
+  }
+  return result;
 }
 
 exports.processUserPrices = onTaskDispatched({
@@ -1935,7 +2003,14 @@ exports.processUserPrices = onTaskDispatched({
     maxDispatchesPerSecond: 2,
     maxConcurrentDispatches: 5,
   },
-  timeoutSeconds: 300,
+  // 300s was too tight: a single Amazon direct-ASIN lookup alone can take
+  // 60-80+s (it's a real-time crawl of Amazon's page, not a cached read --
+  // see fetchAmazonByAsin), and this loop checks every tracked item for the
+  // user serially. A user with several Amazon items could previously run
+  // out of budget mid-loop and have the remaining items silently never
+  // checked that day, with no error logged. 1800s is the maximum
+  // firebase-functions allows for a task-queue function.
+  timeoutSeconds: 1800,
   memory: "512MiB",
 }, async (event) => {
   const userId = event.data.userId;
@@ -2045,57 +2120,70 @@ exports.processUserPrices = onTaskDispatched({
       const bestListing = topListings && topListings.length > 0 ?
         topListings[0] : null;
 
-      if (bestListing && bestListing.base_price < purchasePrice) {
+      // Persist whenever we have ANY current listing -- not just a price
+      // drop -- so productId gets cached (skipping Phase 1's full
+      // re-search on every future run) and the user sees a current price
+      // and "we're monitoring this" right away, even on a first check
+      // that doesn't happen to be a drop below what they paid. Matches
+      // checkSingleProductPrice's existing behavior, which was never
+      // gated on isPriceDrop for this same reason. Only lastAlertedPrice
+      // (and the FCM notification below) stay gated on an actual drop --
+      // this is still an anti-spam measure, not a "did we find it" one.
+      if (bestListing) {
         const lastAlerted = item.lastAlertedPrice;
-        const isFirstDrop = lastAlerted == null;
-        const isLowerDrop = lastAlerted != null &&
+        const isPriceDrop = bestListing.base_price < purchasePrice;
+        const isFirstDrop = isPriceDrop && lastAlerted == null;
+        const isLowerDrop = isPriceDrop && lastAlerted != null &&
           bestListing.base_price < lastAlerted;
 
-        if (isFirstDrop || isLowerDrop) {
-          // Re-fetch document before update to preserve stockImageUrl or
-          // concurrent changes
-          const freshDoc = await receiptRef.get();
-          const freshData = freshDoc.exists ? freshDoc.data() : {};
-          const freshItems = freshData.items || itemsArray;
+        // Re-fetch document before update to preserve stockImageUrl or
+        // concurrent changes
+        const freshDoc = await receiptRef.get();
+        const freshData = freshDoc.exists ? freshDoc.data() : {};
+        const freshItems = freshData.items || itemsArray;
 
-          if (freshItems[itemIndex]) {
-            freshItems[itemIndex].lowestMarketPrice = bestListing.base_price;
-            freshItems[itemIndex].bestMerchantName = bestListing.seller_name;
-            freshItems[itemIndex].bestMerchantUrl = bestListing.url;
-            freshItems[itemIndex].marketListings =
-              topListings.map((listing) => ({
-                price: listing.base_price,
-                seller: listing.seller_name,
-                shopping_url: listing.url,
-              }));
+        if (freshItems[itemIndex]) {
+          freshItems[itemIndex].lowestMarketPrice = bestListing.base_price;
+          freshItems[itemIndex].bestMerchantName = bestListing.seller_name;
+          freshItems[itemIndex].bestMerchantUrl = bestListing.url;
+          freshItems[itemIndex].marketListings =
+            topListings.map((listing) => ({
+              price: listing.base_price,
+              seller: listing.seller_name,
+              shopping_url: listing.url,
+            }));
+          freshItems[itemIndex].productId = extractedProductId;
+          freshItems[itemIndex].stockImageUrl =
+            freshItems[itemIndex].stockImageUrl ||
+            itemsArray[itemIndex].stockImageUrl ||
+            "";
+
+          if (isFirstDrop || isLowerDrop) {
             freshItems[itemIndex].lastAlertedPrice = bestListing.base_price;
-            freshItems[itemIndex].productId = extractedProductId;
-            freshItems[itemIndex].stockImageUrl =
-              freshItems[itemIndex].stockImageUrl ||
-              itemsArray[itemIndex].stockImageUrl ||
-              "";
-
-            if (freshItems[itemIndex].priceTrackingUntil ||
-                itemsArray[itemIndex].priceTrackingUntil) {
-              freshItems[itemIndex].priceTrackingUntil =
-                freshItems[itemIndex].priceTrackingUntil ||
-                itemsArray[itemIndex].priceTrackingUntil;
-            }
-
-            if (freshItems[itemIndex].priceTrackingActive !== undefined ||
-                itemsArray[itemIndex].priceTrackingActive !== undefined) {
-              freshItems[itemIndex].priceTrackingActive =
-                freshItems[itemIndex].priceTrackingActive !== undefined ?
-                  freshItems[itemIndex].priceTrackingActive :
-                  itemsArray[itemIndex].priceTrackingActive;
-            }
-
-            await receiptRef.update({
-              items: freshItems,
-              updatedAt: Date.now(),
-            });
           }
 
+          if (freshItems[itemIndex].priceTrackingUntil ||
+              itemsArray[itemIndex].priceTrackingUntil) {
+            freshItems[itemIndex].priceTrackingUntil =
+              freshItems[itemIndex].priceTrackingUntil ||
+              itemsArray[itemIndex].priceTrackingUntil;
+          }
+
+          if (freshItems[itemIndex].priceTrackingActive !== undefined ||
+              itemsArray[itemIndex].priceTrackingActive !== undefined) {
+            freshItems[itemIndex].priceTrackingActive =
+              freshItems[itemIndex].priceTrackingActive !== undefined ?
+                freshItems[itemIndex].priceTrackingActive :
+                itemsArray[itemIndex].priceTrackingActive;
+          }
+
+          await receiptRef.update({
+            items: freshItems,
+            updatedAt: Date.now(),
+          });
+        }
+
+        if (isFirstDrop || isLowerDrop) {
           droppedItemsSummary.push({
             searchKeyword,
             price: bestListing.base_price,
@@ -2183,10 +2271,12 @@ exports.processUserWishlistPrices = onTaskDispatched({
     const searchQuery = brand ? `${brand} ${itemName}` : itemName;
     console.log(`Checking wishlist prices for item: "${searchQuery}"`);
 
+    const source = itemData.source === "amazon" ? "amazon" : "google";
+
     try {
       const result = await
-      fetchWishlistLowestPrices(searchQuery,
-          itemData.googleProductId, itemData.amazonAsin,
+      fetchWishlistLowestPrices(searchQuery, source,
+          itemData.productId,
           itemData.blacklistedProductIds || [],
           locationCode, languageCode);
 
@@ -2195,8 +2285,7 @@ exports.processUserWishlistPrices = onTaskDispatched({
       if (top5UniqueOffers && top5UniqueOffers.length > 0) {
         await itemDoc.ref.update({
           topPrices: top5UniqueOffers,
-          googleProductId: result.matchedGoogleProductId || null,
-          amazonAsin: result.matchedAmazonAsin || null,
+          productId: result.matchedProductId || null,
           pricesCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
         });
         console.log(`Updated wishlist item ${itemDoc.id} with
@@ -3099,7 +3188,7 @@ exports.searchProductsWithDataForSeo = onCall({
     throw new HttpsError("unauthenticated", "Must be authenticated.");
   }
   const userId = request.auth.uid;
-  const {query, merchant, brand} = request.data;
+  const {query, merchant, brand, source} = request.data;
   const {locationCode, languageCode} =
     await resolveUserLocationAndLanguage(request.data, userId);
 
@@ -3117,8 +3206,8 @@ exports.searchProductsWithDataForSeo = onCall({
     matchesMerchant(merchant, "Amazon");
 
   console.log(`searchProductsWithDataForSeo query: "${searchQuery}", ` +
-    `merchant: "${merchant}", location_code: ${locationCode}, ` +
-    `language_code: ${languageCode}, isReceiptContext: ` +
+    `merchant: "${merchant}", source: "${source}", location_code: ` +
+    `${locationCode}, language_code: ${languageCode}, isReceiptContext: ` +
     `${isReceiptContext}, isAmazonMerchant: ${isAmazonMerchant}`);
 
   try {
@@ -3175,26 +3264,45 @@ exports.searchProductsWithDataForSeo = onCall({
       return {text: JSON.stringify(validProducts.slice(0, 10))};
     }
 
-    // Wishlist context: nothing's been bought yet, so search broadly --
-    // Google Shopping across all retailers, plus Amazon -- and let the
-    // user pick whichever's cheapest.
-    const amazonPromise = fetchAmazonListings(
-        searchQuery, locationCode, languageCode, [], 120000,
-    );
+    // Wishlist context: nothing's been bought yet, so the user picks one
+    // retailer up front in the add-item search UI (see WishlistScreen's
+    // retailer selector) -- mirroring how a receipt item only ever
+    // tracks the retailer it was actually bought from -- and this
+    // searches only that source, never both.
+    const wishlistSource = source === "amazon" ? "amazon" : "google";
+
+    if (wishlistSource === "amazon") {
+      const amazonItems = await fetchAmazonRawItems(
+          searchQuery, locationCode, languageCode, [], 120000,
+      );
+      const validProducts = amazonItems
+          .filter((item) => item.image_url)
+          .map((item) => ({
+            productId: item.data_asin,
+            title: item.title || query,
+            imageUrl: item.image_url,
+            price: item.price_from || null,
+            merchant: "Amazon",
+            seller: "Amazon",
+            source: "amazon",
+          }))
+          .slice(0, 10);
+      console.log(`Found ${validProducts.length} Amazon products for ` +
+        `wishlist search "${searchQuery}"`);
+      return {text: JSON.stringify(validProducts)};
+    }
+
     const googleItems = await fetchGoogleShoppingSearchItems(
         searchQuery, locationCode, languageCode,
     );
-
     console.log(`DataForSEO returned ${googleItems.length} items`);
-    const allValidProducts = [];
+    const validProducts = [];
     for (const item of googleItems) {
-      const productId = item.product_id || item.asin || item.item_id;
+      const productId = item.product_id || item.item_id;
       if (!productId) continue;
 
-      const imageUrl = (item && item.product_images &&
-                        item.product_images[0]) ||
-                       (item && item.images && item.images[0]) ||
-                       (item && item.image_url);
+      const imageUrl = (item.product_images && item.product_images[0]) ||
+        (item.images && item.images[0]) || item.image_url;
       if (!imageUrl) continue;
 
       const rawSeller = item.seller || item.merchant || "";
@@ -3203,7 +3311,7 @@ exports.searchProductsWithDataForSeo = onCall({
         lowerSeller.includes(b.toLowerCase()));
       if (isBlacklisted) continue;
 
-      allValidProducts.push({
+      validProducts.push({
         productId: productId,
         title: item.title || query,
         imageUrl: imageUrl,
@@ -3214,41 +3322,9 @@ exports.searchProductsWithDataForSeo = onCall({
       });
     }
 
-    const amazonListings = await amazonPromise;
-    for (const listing of amazonListings) {
-      if (!listing.image_url) continue;
-      allValidProducts.push({
-        productId: listing.asin,
-        title: listing.title || query,
-        imageUrl: listing.image_url,
-        price: listing.base_price,
-        merchant: "Amazon",
-        seller: "Amazon",
-        source: "amazon",
-      });
-    }
-
-    // Reserve a guaranteed slot for the Amazon listing, the same way
-    // fetchWishlistLowestPrices pins trusted results -- otherwise its
-    // single entry (always pushed last, above) gets buried behind a
-    // Google Shopping search at depth 80, which routinely returns 10+
-    // items on its own, and never survives the slice(0, 10) below.
-    let amazonProduct = null;
-    const otherProducts = [];
-    for (const prod of allValidProducts) {
-      if (!amazonProduct && prod.source === "amazon") {
-        amazonProduct = prod;
-      } else {
-        otherProducts.push(prod);
-      }
-    }
-
-    const validProducts =
-      [...(amazonProduct ? [amazonProduct] : []), ...otherProducts]
-          .slice(0, 10);
-
-    console.log(`Found ${validProducts.length} valid products after filtering`);
-    return {text: JSON.stringify(validProducts)};
+    console.log(`Found ${validProducts.length} valid Google Shopping ` +
+      `products for wishlist search "${searchQuery}"`);
+    return {text: JSON.stringify(validProducts.slice(0, 10))};
   } catch (error) {
     console.error("searchProductsWithDataForSeo Failed:", error);
     throw new HttpsError("internal", error.message);
@@ -3258,10 +3334,12 @@ exports.searchProductsWithDataForSeo = onCall({
 exports.checkSingleProductPrice = onCall({
   cors: true,
   maxInstances: 10,
-  // 150s covers a full Amazon Live search (25-40+s, sometimes more) when
-  // the item was bought on Amazon, plus headroom for the Google Shopping
-  // path and the FCM send.
-  timeoutSeconds: 150,
+  // The Amazon direct-ASIN lookup's own axios timeout is 150s (see
+  // fetchAmazonByAsin) -- give this function real headroom above that
+  // plus the Firestore reads/writes and FCM send around it, so Cloud
+  // Functions doesn't kill the whole invocation right as (or before) the
+  // axios call would have timed out on its own.
+  timeoutSeconds: 240,
   memory: "512MiB",
 }, async (request) => {
   if (!request.auth) {
