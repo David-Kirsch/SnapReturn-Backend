@@ -1,5 +1,6 @@
 const {
   onDocumentCreated,
+  onDocumentWritten,
 } = require("firebase-functions/v2/firestore");
 const {
   setGlobalOptions,
@@ -12,6 +13,7 @@ const {
 } = require("firebase-functions/v2/tasks");
 const {
   onCall,
+  onRequest,
   HttpsError,
 } = require("firebase-functions/v2/https");
 const admin = require("firebase-admin");
@@ -3845,3 +3847,413 @@ exports.checkSingleProductPrice = onCall({
     throw new HttpsError("internal", error.message);
   }
 });
+
+// ---------------------------------------------------------------------------
+// Support chat: relays a user's in-app message to David's Telegram, and
+// routes his replies back into Firestore (which the app listens to live).
+//
+// Each user gets their own Telegram *forum topic* inside David's support
+// group -- not a flat shared chat -- so multiple users messaging at once
+// stay visually separate. Any message David types inside a user's topic
+// (not just an explicit "Reply") routes back to that user; Telegram
+// automatically tags every message sent in a topic with its thread id.
+//
+// Setup (see functions/.env): TELEGRAM_BOT_TOKEN, TELEGRAM_ADMIN_CHAT_ID
+// (the support GROUP's chat id, e.g. -1001234567890), TELEGRAM_WEBHOOK_SECRET.
+// The group must have Topics enabled, the bot must be an admin with
+// "Manage Topics", and the bot's Group Privacy must be OFF (via BotFather)
+// so it receives plain messages typed inside topics, not just replies.
+// ---------------------------------------------------------------------------
+
+const TELEGRAM_API_BASE =
+  `https://api.telegram.org/bot${process.env.TELEGRAM_BOT_TOKEN}`;
+
+/**
+ * Sends an HTML-formatted message to the support group, optionally into a
+ * specific forum topic.
+ * @param {string} text HTML-formatted message body.
+ * @param {number=} threadId Optional forum topic (message_thread_id).
+ * @return {Promise<object|null>} The Telegram API "result" object, or null.
+ */
+async function sendTelegramMessage(text, threadId) {
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  const adminChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
+  if (!botToken || !adminChatId) {
+    console.error(
+        "Telegram is not configured (missing bot token or chat id).",
+    );
+    return null;
+  }
+
+  try {
+    const payload = {
+      chat_id: adminChatId,
+      text,
+      parse_mode: "HTML",
+    };
+    if (threadId) {
+      payload.message_thread_id = threadId;
+    }
+
+    const response = await axios.post(
+        `${TELEGRAM_API_BASE}/sendMessage`, payload,
+    );
+    return (response.data && response.data.result) || null;
+  } catch (error) {
+    console.error(
+        "Error sending Telegram message:",
+        error.response ? error.response.data : error.message,
+    );
+    return null;
+  }
+}
+
+/**
+ * Escapes text for safe inclusion in an HTML parse-mode Telegram message.
+ * @param {string} text
+ * @return {string}
+ */
+function escapeTelegramHtml(text) {
+  return String(text)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;");
+}
+
+/**
+ * Returns the Telegram forum topic (thread id) for a given user, creating
+ * one the first time this user messages support. The topic is named with
+ * the user's tier + email so it's scannable in the topics sidebar.
+ * @param {string} userId
+ * @param {string} email
+ * @param {string} tierLabel
+ * @return {Promise<number|null>}
+ */
+/**
+ * Maps a raw subscriptionTier value to its Telegram-facing badge label.
+ * @param {string|undefined} tier
+ * @return {string}
+ */
+function tierLabelFor(tier) {
+  if (tier === "PRO") return "👑 PRO";
+  if (tier === "PREMIUM") return "⭐ PREMIUM";
+  return "🆓 FREE";
+}
+
+/**
+ * Builds a forum topic name from a user's tier badge + email, capped at the
+ * Bot API's 128-char limit.
+ * @param {string} email
+ * @param {string} tierLabel
+ * @return {string}
+ */
+function buildTopicName(email, tierLabel) {
+  const rawName = `${tierLabel} ${email}`;
+  return rawName.length > 128 ? rawName.slice(0, 128) : rawName;
+}
+
+/**
+ * Renames an existing forum topic -- used to keep the tier badge in a
+ * topic's title current after a user upgrades/downgrades (e.g. FREE -> PRO).
+ * @param {number} threadId
+ * @param {string} email
+ * @param {string} tierLabel
+ * @return {Promise<void>}
+ */
+async function renameTelegramTopic(threadId, email, tierLabel) {
+  const groupChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
+  if (!groupChatId) return;
+
+  try {
+    await axios.post(
+        `${TELEGRAM_API_BASE}/editForumTopic`,
+        {
+          chat_id: groupChatId,
+          message_thread_id: threadId,
+          name: buildTopicName(email, tierLabel),
+        },
+    );
+  } catch (error) {
+    console.error(
+        "Error renaming Telegram topic:",
+        error.response ? error.response.data : error.message,
+    );
+  }
+}
+
+/**
+ * Returns the Telegram forum topic (thread id) for a given user,
+ * creating one the first time this user messages support. Also
+ * self-heals the topic title if the user's tier has drifted since it
+ * was last set.
+ * @param {string} userId
+ * @param {string} email
+ * @param {string} tierLabel
+ * @return {Promise<number|null>}
+ */
+async function getOrCreateTelegramTopic(userId, email, tierLabel) {
+  const topicRef = admin.firestore()
+      .collection("telegramTopics").doc(userId);
+
+  try {
+    const existing = await topicRef.get();
+    if (existing.exists && existing.data().threadId) {
+      const data = existing.data();
+      // Self-heal the topic title if the user's tier has changed since it
+      // was created (or last renamed) -- e.g. they upgraded to PRO.
+      if (data.tierLabel !== tierLabel) {
+        await renameTelegramTopic(data.threadId, email, tierLabel);
+        await topicRef.set({tierLabel}, {merge: true});
+      }
+      return data.threadId;
+    }
+  } catch (error) {
+    console.error(`Error reading topic for ${userId}:`, error.message);
+  }
+
+  const groupChatId = process.env.TELEGRAM_ADMIN_CHAT_ID;
+  const botToken = process.env.TELEGRAM_BOT_TOKEN;
+  if (!groupChatId || !botToken) {
+    console.error("Telegram is not configured (missing token or group id).");
+    return null;
+  }
+
+  const topicName = buildTopicName(email, tierLabel);
+
+  try {
+    const response = await axios.post(
+        `${TELEGRAM_API_BASE}/createForumTopic`,
+        {chat_id: groupChatId, name: topicName},
+    );
+    const result = response.data && response.data.result;
+    const threadId = result && result.message_thread_id;
+    if (!threadId) return null;
+
+    await topicRef.set({
+      threadId,
+      email,
+      tierLabel,
+      createdAt: admin.firestore.Timestamp.now(),
+    });
+    await admin.firestore()
+        .collection("telegramThreads")
+        .doc(String(threadId))
+        .set({
+          userId,
+          createdAt: admin.firestore.Timestamp.now(),
+        });
+
+    return threadId;
+  } catch (error) {
+    console.error(
+        "Error creating Telegram topic:",
+        error.response ? error.response.data : error.message,
+    );
+    return null;
+  }
+}
+
+// Relays a new user support message into that user's Telegram topic. Fires
+// only for messages the USER sent -- David's own replies are written into
+// this same subcollection by telegramWebhook below (sender: "admin"), so
+// this guard stops them from being relayed right back to Telegram.
+exports.relaySupportMessageToTelegram = onDocumentCreated(
+    "users/{userId}/supportMessages/{messageId}",
+    async (event) => {
+      const snap = event.data;
+      if (!snap || !snap.exists) return;
+
+      const messageData = snap.data() || {};
+      if (messageData.sender !== "user") return;
+
+      const userId = event.params ? event.params.userId : null;
+      if (!userId) return;
+
+      let email = userId;
+      try {
+        const authUser = await admin.auth().getUser(userId);
+        email = authUser.email || authUser.uid;
+      } catch (error) {
+        console.error(
+            `Could not look up auth user ${userId}:`, error.message,
+        );
+      }
+
+      let tierLabel = "🆓 FREE";
+      try {
+        const userDoc = await admin.firestore()
+            .collection("users").doc(userId).get();
+        tierLabel = tierLabelFor((userDoc.data() || {}).subscriptionTier);
+      } catch (error) {
+        console.error(
+            `Could not look up tier for ${userId}:`, error.message,
+        );
+      }
+
+      const threadId = await getOrCreateTelegramTopic(
+          userId, email, tierLabel,
+      );
+      if (!threadId) {
+        console.error(
+            `Could not get/create a Telegram topic for ${userId}`,
+        );
+        return;
+      }
+
+      const text = escapeTelegramHtml(messageData.text || "");
+      await sendTelegramMessage(text, threadId);
+    },
+);
+
+// Telegram calls this webhook for every message sent in the support group.
+// A message typed inside a user's topic (fresh or an explicit reply) always
+// carries that topic's message_thread_id, which is how this routes it back
+// to the right user -- see telegramThreads, written above.
+exports.telegramWebhook = onRequest(async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).send("Method Not Allowed");
+    return;
+  }
+
+  const secretHeader = req.get("X-Telegram-Bot-Api-Secret-Token");
+  if (secretHeader !== process.env.TELEGRAM_WEBHOOK_SECRET) {
+    console.error("telegramWebhook: invalid or missing secret token.");
+    res.status(401).send("Unauthorized");
+    return;
+  }
+
+  const message = req.body && req.body.message;
+  if (!message) {
+    // Not a plain message update (edited_message, channel_post, etc.) --
+    // nothing for us to do, but still ack so Telegram stops retrying.
+    res.sendStatus(200);
+    return;
+  }
+
+  if (String(message.chat.id) !== process.env.TELEGRAM_ADMIN_CHAT_ID) {
+    // Only the configured support group is allowed to drive replies.
+    res.sendStatus(200);
+    return;
+  }
+
+  // Ignore Telegram's own service messages about topic management (topic
+  // created/closed/reopened/edited) -- only real replies matter.
+  if (message.forum_topic_created || message.forum_topic_closed ||
+      message.forum_topic_reopened || message.forum_topic_edited) {
+    res.sendStatus(200);
+    return;
+  }
+
+  const threadId = message.message_thread_id;
+  if (!threadId) {
+    await sendTelegramMessage(
+        "⚠️ Reply inside a specific user's topic so I know who to send " +
+        "this to -- messages outside a topic aren't routed anywhere.",
+    );
+    res.sendStatus(200);
+    return;
+  }
+
+  if (!message.text) {
+    await sendTelegramMessage(
+        "⚠️ Only text replies are supported right now.", threadId,
+    );
+    res.sendStatus(200);
+    return;
+  }
+
+  try {
+    const threadDoc = await admin.firestore()
+        .collection("telegramThreads")
+        .doc(String(threadId))
+        .get();
+
+    if (!threadDoc.exists) {
+      await sendTelegramMessage(
+          "⚠️ Couldn't find which user this topic belongs to.", threadId,
+      );
+      res.sendStatus(200);
+      return;
+    }
+
+    const userId = threadDoc.data().userId;
+
+    await admin.firestore()
+        .collection("users").doc(userId)
+        .collection("supportMessages")
+        .add({
+          sender: "admin",
+          text: message.text,
+          createdAt: admin.firestore.Timestamp.now(),
+        });
+
+    // Push-notify the user if we have a token, so they see the reply even
+    // if the app is backgrounded.
+    try {
+      const userDoc = await admin.firestore()
+          .collection("users").doc(userId).get();
+      const fcmToken = (userDoc.data() || {}).fcmToken;
+      if (fcmToken) {
+        const preview = message.text.length > 120 ?
+          `${message.text.slice(0, 117)}...` : message.text;
+        await admin.messaging().send({
+          data: {
+            action: "support_reply",
+            title: "New reply from Support",
+            body: preview,
+          },
+          token: fcmToken,
+        });
+      }
+    } catch (error) {
+      console.error("Error sending support_reply FCM:", error);
+    }
+
+    res.sendStatus(200);
+  } catch (error) {
+    console.error("telegramWebhook failed:", error);
+    res.sendStatus(200); // Ack anyway -- a non-2xx makes Telegram retry.
+  }
+});
+
+// Proactively renames a user's Telegram topic the moment their tier changes
+// in Firestore (upgrade/downgrade/expiration), instead of waiting for their
+// next support message. No-ops for users who have never messaged support
+// (no telegramTopics doc yet) and for writes that don't touch tier.
+exports.renameTelegramTopicOnTierChange = onDocumentWritten(
+    "users/{userId}",
+    async (event) => {
+      const afterSnap = event.data && event.data.after;
+      if (!afterSnap || !afterSnap.exists) return; // doc deleted
+
+      const beforeSnap = event.data && event.data.before;
+      const beforeTier = (beforeSnap && beforeSnap.exists) ?
+        beforeSnap.data().subscriptionTier : undefined;
+      const afterTier = afterSnap.data().subscriptionTier;
+      if (beforeTier === afterTier) return; // this write didn't touch tier
+
+      const userId = event.params ? event.params.userId : null;
+      if (!userId) return;
+
+      try {
+        const topicRef = admin.firestore()
+            .collection("telegramTopics").doc(userId);
+        const topicSnap = await topicRef.get();
+        if (!topicSnap.exists || !topicSnap.data().threadId) return;
+
+        const topicData = topicSnap.data();
+        const newTierLabel = tierLabelFor(afterTier);
+        if (topicData.tierLabel === newTierLabel) return; // already correct
+
+        await renameTelegramTopic(
+            topicData.threadId, topicData.email || userId, newTierLabel,
+        );
+        await topicRef.set({tierLabel: newTierLabel}, {merge: true});
+      } catch (error) {
+        console.error(
+            `Error renaming topic on tier change for ${userId}:`,
+            error.message,
+        );
+      }
+    },
+);
