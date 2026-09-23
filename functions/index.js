@@ -65,6 +65,15 @@ const DEFAULT_LANGUAGE_CODE = "en";
 const DEFAULT_COUNTRY_ISO = "US";
 const DEFAULT_COUNTRY_NAME = "United States";
 
+// A wishlist item that hits this many consecutive days with zero offers
+// found (delisted product, a match that never resolves, a permanently
+// bad cached productId/ASIN...) stops being auto-checked until the user
+// re-links it. Without this cap, a single unresolvable item silently
+// pays for a full failed lookup -- for Google, a failed Phase 2 plus a
+// full Phase 1+Phase 2 retry -- every single day forever, for no benefit
+// to the user. See processUserWishlistPrices.
+const MAX_CONSECUTIVE_WISHLIST_FAILURES = 3;
+
 // DataForSEO's Amazon Merchant API requires a locale-formatted language
 // code (e.g. "en_US"), unlike the Google Merchant endpoints elsewhere in
 // this file which accept a bare code (e.g. "en") -- see fetchAmazonListings.
@@ -990,17 +999,7 @@ async function fetchAmazonRawItems(
     }
 
     const items = task.result[0].items || [];
-    const validListings = items.filter((item) => {
-      const price = item.price_from;
-      const title = (item.title || "").toLowerCase();
-      const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
-        title.includes(term.toLowerCase()),
-      );
-      const isNotBlacklisted = !item.data_asin ||
-        !blacklistedProductIds.includes(item.data_asin);
-      return typeof price === "number" && price > 0 && item.url &&
-        isNotRefurbished && isNotBlacklisted;
-    });
+    const validListings = filterValidAmazonItems(items, blacklistedProductIds);
 
     if (validListings.length === 0) {
       console.log(
@@ -1012,6 +1011,128 @@ async function fetchAmazonRawItems(
     return validListings;
   } catch (error) {
     console.error("fetchAmazonRawItems Failed:", error);
+    return [];
+  }
+}
+
+/**
+ * Shared listing filter for both the Live and Standard-queue Amazon
+ * products search (fetchAmazonRawItems / fetchAmazonRawItemsStandard):
+ * keeps only priced, linked, non-refurbished, non-blacklisted items.
+ * @param {Array<Object>} items - Raw items from a DataForSEO Amazon
+ * products task result.
+ * @param {Array<string>} blacklistedProductIds - ASINs to exclude.
+ * @return {Array<Object>} The filtered listings, same shape as input.
+ */
+function filterValidAmazonItems(items, blacklistedProductIds) {
+  return items.filter((item) => {
+    const price = item.price_from;
+    const title = (item.title || "").toLowerCase();
+    const isNotRefurbished = !EXCLUDED_TERMS.some((term) =>
+      title.includes(term.toLowerCase()),
+    );
+    const isNotBlacklisted = !item.data_asin ||
+      !blacklistedProductIds.includes(item.data_asin);
+    return typeof price === "number" && price > 0 && item.url &&
+      isNotRefurbished && isNotBlacklisted;
+  });
+}
+
+/**
+ * Standard-queue analog of fetchAmazonRawItems -- same keyword search,
+ * same result shape, but via DataForSEO's task_post/task_get pair
+ * instead of the Live/advanced endpoint. Roughly a third of Live's
+ * per-call cost ($0.0015 vs $0.005 per product/SERP), at the cost of a
+ * queue+poll delay (seconds, occasionally tens of seconds) instead of a
+ * single synchronous request. Used by the nightly batch jobs
+ * (processUserPrices, processUserWishlistPrices), where nothing is
+ * waiting on a UI spinner and that delay is free; fetchAmazonRawItems
+ * (Live) stays the default for every interactive, user-facing call site
+ * (checkSingleProductPrice, searchProductsWithDataForSeo) where latency
+ * actually matters. Mirrors the polling shape already used for Google
+ * (see fetchGoogleShoppingWishlistPrices' Phase 1).
+ * @param {string} keyword - The product title or brand to search for.
+ * @param {number} [locationCode] - The location code for search.
+ * @param {string} [languageCode] - The language code for search.
+ * @param {Array<string>} [blacklistedProductIds] - ASINs to skip.
+ * @return {Promise<Array<Object>>} Same shape as fetchAmazonRawItems.
+ */
+async function fetchAmazonRawItemsStandard(
+    keyword, locationCode = DEFAULT_LOCATION_CODE,
+    languageCode = DEFAULT_LANGUAGE_CODE, blacklistedProductIds = [],
+) {
+  const auth = DATAFORSEO_AUTH;
+  const amazonLanguageCode = AMAZON_LANGUAGE_BY_LOCATION_CODE[locationCode];
+  if (!amazonLanguageCode) {
+    console.log(
+        `Amazon Standard: skipping "${keyword}" -- no confirmed Amazon ` +
+        `language code for locationCode ${locationCode}.`,
+    );
+    return [];
+  }
+
+  try {
+    const postResponse = await axios.post(
+        "https://api.dataforseo.com/v3/merchant/amazon/products/task_post",
+        [{
+          keyword: keyword,
+          location_code: locationCode,
+          language_code: amazonLanguageCode,
+          depth: 20,
+        }], {
+          auth,
+        },
+    );
+
+    const taskId = postResponse.data.tasks[0].id;
+
+    let attempts = 0;
+    const maxAttempts = 7;
+    let delay = 4000;
+    let task = null;
+
+    while (attempts < maxAttempts && !task) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      const getResponse = await axios.get(
+          "https://api.dataforseo.com/v3/merchant/amazon/" +
+        `products/task_get/advanced/${taskId}`, {
+            auth,
+          },
+      );
+
+      const taskObj = getResponse.data && getResponse.data.tasks &&
+        getResponse.data.tasks[0];
+      if (taskObj && taskObj.status_code === 20000 && taskObj.result &&
+          taskObj.result.length > 0) {
+        task = taskObj;
+        break;
+      }
+
+      attempts++;
+      delay *= 1.5;
+    }
+
+    if (!task) {
+      console.log(
+          `Amazon Standard products request for "${keyword}" did not ` +
+          `complete after ${maxAttempts} polls.`,
+      );
+      return [];
+    }
+
+    const items = task.result[0].items || [];
+    const validListings = filterValidAmazonItems(items, blacklistedProductIds);
+
+    if (validListings.length === 0) {
+      console.log(
+          `Amazon Standard products request for "${keyword}" returned ` +
+          `${items.length} raw items but none passed filtering.`,
+      );
+    }
+
+    return validListings;
+  } catch (error) {
+    console.error("fetchAmazonRawItemsStandard Failed:", error);
     return [];
   }
 }
@@ -1031,18 +1152,24 @@ async function fetchAmazonRawItems(
  * @param {string} [languageCode] - The language code for search.
  * @param {Array<string>} [blacklistedProductIds] - ASINs to skip.
  * @param {number} [requestTimeoutMs] - axios timeout for the request.
+ * @param {string} [queue] - "live" (default, fast/interactive) or
+ * "standard" (cheaper, polled -- see fetchAmazonRawItemsStandard).
  * @return {Promise<Array<Object>>} 0 or 1 normalized Amazon listing,
  * shaped {base_price, seller_name, url, title, image_url, source, asin}.
  */
 async function fetchAmazonListings(
     keyword, locationCode = DEFAULT_LOCATION_CODE,
     languageCode = DEFAULT_LANGUAGE_CODE, blacklistedProductIds = [],
-    requestTimeoutMs = 120000,
+    requestTimeoutMs = 120000, queue = "live",
 ) {
-  const validListings = await fetchAmazonRawItems(
-      keyword, locationCode, languageCode, blacklistedProductIds,
-      requestTimeoutMs,
-  );
+  const validListings = queue === "standard" ?
+    await fetchAmazonRawItemsStandard(
+        keyword, locationCode, languageCode, blacklistedProductIds,
+    ) :
+    await fetchAmazonRawItems(
+        keyword, locationCode, languageCode, blacklistedProductIds,
+        requestTimeoutMs,
+    );
   if (validListings.length === 0) return [];
 
   // Pick the listing whose title best matches the search keyword -- see
@@ -1212,6 +1339,121 @@ async function fetchAmazonByAsin(
 }
 
 /**
+ * Standard-queue analog of fetchAmazonByAsin -- same direct-ASIN lookup,
+ * same result shape, but via DataForSEO's asin/task_post + task_get pair
+ * instead of the Live/advanced endpoint, at roughly a third of Live's
+ * per-call cost. Used by the nightly batch jobs, where the queue+poll
+ * delay this trades away Live's synchronous response for is free; see
+ * fetchAmazonRawItemsStandard's doc for the full reasoning (identical
+ * here). fetchAmazonByAsin (Live) stays the default for every
+ * interactive call site. Duplicates fetchAmazonByAsin's result-parsing
+ * logic rather than sharing it with the Live version, deliberately --
+ * that logic carries several confirmed-against-a-real-response fixes
+ * (see fetchAmazonByAsin's inline comments), and this keeps the
+ * well-tested Live path untouched.
+ * @param {string} asin - The Amazon ASIN to look up.
+ * @param {number} [locationCode] - The location code for search.
+ * @param {string} [languageCode] - The (Google-style) language code;
+ * only used to resolve the Amazon-specific locale code.
+ * @return {Promise<?Object>} A listing shaped like fetchAmazonByAsin's,
+ * or null if the lookup failed or returned nothing usable.
+ */
+async function fetchAmazonByAsinStandard(
+    asin, locationCode = DEFAULT_LOCATION_CODE,
+    languageCode = DEFAULT_LANGUAGE_CODE,
+) {
+  if (!asin) return null;
+  const auth = DATAFORSEO_AUTH;
+  const amazonLanguageCode = AMAZON_LANGUAGE_BY_LOCATION_CODE[locationCode];
+  if (!amazonLanguageCode) {
+    console.log(
+        `Amazon ASIN lookup (Standard): skipping "${asin}" -- no ` +
+        `confirmed Amazon language code for locationCode ${locationCode}.`,
+    );
+    return null;
+  }
+
+  try {
+    const postResponse = await axios.post(
+        "https://api.dataforseo.com/v3/merchant/amazon/asin/task_post",
+        [{
+          asin: asin,
+          location_code: locationCode,
+          language_code: amazonLanguageCode,
+        }], {
+          auth,
+        },
+    );
+
+    const taskId = postResponse.data.tasks[0].id;
+
+    let attempts = 0;
+    const maxAttempts = 7;
+    let delay = 4000;
+    let task = null;
+
+    while (attempts < maxAttempts && !task) {
+      await new Promise((resolve) => setTimeout(resolve, delay));
+      const getResponse = await axios.get(
+          "https://api.dataforseo.com/v3/merchant/amazon/" +
+        `asin/task_get/advanced/${taskId}`, {
+            auth,
+          },
+      );
+
+      const taskObj = getResponse.data && getResponse.data.tasks &&
+        getResponse.data.tasks[0];
+      if (taskObj && taskObj.status_code === 20000 && taskObj.result &&
+          taskObj.result.length > 0) {
+        task = taskObj;
+        break;
+      }
+
+      attempts++;
+      delay *= 1.5;
+    }
+
+    if (!task) {
+      console.log(
+          `Amazon ASIN lookup (Standard) for "${asin}" did not complete ` +
+          `after ${maxAttempts} polls.`,
+      );
+      return null;
+    }
+
+    // Same result shape and same check_url/items caveats as
+    // fetchAmazonByAsin's Live path -- see its comments for why
+    // check_url lives on result[0] itself, not on each item.
+    const resultCheckUrl = task.result[0].check_url;
+    const items = task.result[0].items || [];
+    const item = items.find((it) => it.is_available !== false &&
+      typeof it.price_from === "number" && it.price_from > 0) || items[0];
+
+    if (!item || typeof item.price_from !== "number" ||
+        item.price_from <= 0 || !resultCheckUrl) {
+      console.log(
+          `Amazon ASIN lookup (Standard) for "${asin}" returned no ` +
+          `usable item (out of stock, or missing a price/url).`,
+      );
+      return null;
+    }
+
+    return {
+      base_price: item.price_from,
+      seller_name: "Amazon",
+      url: resultCheckUrl,
+      title: item.title || "",
+      image_url: item.image_url || null,
+      source: "amazon",
+      asin: asin,
+    };
+  } catch (error) {
+    console.error(`fetchAmazonByAsinStandard Failed for "${asin}":`, error);
+    return null;
+  }
+}
+
+/**
  * Resolves a single best Amazon listing for an item, preferring a direct
  * ASIN lookup (fast, single request) when the ASIN is already known, and
  * falling back to a full keyword search when it isn't -- or when the
@@ -1223,18 +1465,25 @@ async function fetchAmazonByAsin(
  * @param {number} locationCode - The location code for search.
  * @param {string} languageCode - The language code for search.
  * @param {Array<string>} blacklistedProductIds - IDs to exclude.
- * @param {number} [requestTimeoutMs] - axios timeout per request.
+ * @param {number} [requestTimeoutMs] - axios timeout per request (Live
+ * queue only; ignored for Standard, which polls instead).
+ * @param {string} [queue] - "live" (default, fast/interactive) or
+ * "standard" (cheaper, polled -- see fetchAmazonRawItemsStandard /
+ * fetchAmazonByAsinStandard). Pass "standard" only from a batch job
+ * with no one waiting on the response.
  * @return {Promise<Array<Object>>} 0 or 1 listings, in the same shape
  * fetchAmazonListings returns.
  */
 async function fetchAmazonOffer(
     keyword, amazonAsin, locationCode, languageCode, blacklistedProductIds,
-    requestTimeoutMs = 150000,
+    requestTimeoutMs = 150000, queue = "live",
 ) {
   if (amazonAsin) {
-    const listing = await fetchAmazonByAsin(
-        amazonAsin, locationCode, languageCode, requestTimeoutMs,
-    );
+    const listing = queue === "standard" ?
+      await fetchAmazonByAsinStandard(amazonAsin, locationCode, languageCode) :
+      await fetchAmazonByAsin(
+          amazonAsin, locationCode, languageCode, requestTimeoutMs,
+      );
     if (listing) return [listing];
     console.log(
         `Amazon ASIN lookup for "${amazonAsin}" came back empty; ` +
@@ -1243,7 +1492,7 @@ async function fetchAmazonOffer(
   }
   return fetchAmazonListings(
       keyword, locationCode, languageCode, blacklistedProductIds,
-      requestTimeoutMs,
+      requestTimeoutMs, queue,
   );
 }
 
@@ -1290,7 +1539,12 @@ async function fetchGoogleShoppingBestPrice(
             keyword: targetedQuery,
             location_code: locationCode,
             language_code: languageCode,
-            depth: 80,
+            // 40 (1 SERP) instead of 80 (2 SERPs) -- this is the nightly
+            // batch job, and a trusted-retailer match is found within
+            // the first 40 results the vast majority of the time. Halves
+            // this call's DataForSEO cost for a small hit to match
+            // coverage on the long tail.
+            depth: 40,
           }], {
             auth,
           },
@@ -1442,7 +1696,9 @@ async function fetchGoogleShoppingBestPrice(
           product_id: extractedProductId,
           location_code: locationCode,
           language_code: languageCode,
-          depth: 80,
+          // Same reasoning as Phase 1: 40 (1 SERP) instead of 80 (2
+          // SERPs) halves this call's cost for the nightly batch job.
+          depth: 40,
         }], {
           auth,
         },
@@ -1601,6 +1857,11 @@ async function fetchGoogleShoppingBestPrice(
  * were incorrectly matched.
  * @param {number} [locationCode=2840] - The location code for search.
  * @param {string} [languageCode="en"] - The language code for search.
+ * @param {string} [amazonQueue="live"] - "live" or "standard" -- passed
+ * straight through to fetchAmazonOffer when merchantName is Amazon. Pass
+ * "standard" only from a batch job with no one waiting on the response
+ * (see fetchAmazonOffer's doc); every interactive call site should keep
+ * the "live" default.
  * @return {Promise<{topOffers: Array, matchedProductId: ?string}>} An
  * object containing 0 or 1 offers (this retailer's current listing, if
  * found) and the resolved product id to cache for next time.
@@ -1608,11 +1869,12 @@ async function fetchGoogleShoppingBestPrice(
 async function fetchBestMarketPrice(
     keyword, purchasePrice, merchantName, productId, blacklistedProductIds,
     locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
+    amazonQueue = "live",
 ) {
   if (matchesMerchant(merchantName, "Amazon")) {
     const amazonListings = await fetchAmazonOffer(
         keyword, productId, locationCode, languageCode,
-        blacklistedProductIds,
+        blacklistedProductIds, undefined, amazonQueue,
     );
     return {
       topOffers: amazonListings,
@@ -1750,7 +2012,9 @@ async function fetchGoogleShoppingWishlistPrices(
             keyword: keyword,
             location_code: locationCode,
             language_code: languageCode,
-            depth: 80,
+            // See fetchGoogleShoppingBestPrice's Phase 1 for why 40
+            // instead of 80.
+            depth: 40,
           }], {
             auth,
           },
@@ -1837,7 +2101,9 @@ async function fetchGoogleShoppingWishlistPrices(
           product_id: extractedProductId,
           location_code: locationCode,
           language_code: languageCode,
-          depth: 80,
+          // Same reasoning as Phase 1: 40 (1 SERP) instead of 80 (2
+          // SERPs) halves this call's cost for the nightly batch job.
+          depth: 40,
         }], {
           auth,
         },
@@ -1965,9 +2231,12 @@ async function fetchWishlistLowestPrices(
     locationCode = DEFAULT_LOCATION_CODE, languageCode = DEFAULT_LANGUAGE_CODE,
 ) {
   if (source === "amazon") {
+    // Only ever called from the nightly processUserWishlistPrices batch
+    // job (no interactive caller) -- always use the cheaper Standard
+    // queue, same reasoning as fetchBestMarketPrice's batch call site.
     const amazonListings = await fetchAmazonOffer(
         keyword, productId, locationCode, languageCode,
-        blacklistedProductIds,
+        blacklistedProductIds, undefined, "standard",
     );
     return {
       topOffers: amazonListings,
@@ -2105,6 +2374,11 @@ exports.processUserPrices = onTaskDispatched({
           searchKeyword, purchasePrice, merchantName,
           productId, blacklistedProductIds,
           locationCode, languageCode,
+          // This is the nightly batch job -- nothing is waiting on the
+          // response, so use DataForSEO's cheaper Standard queue for any
+          // Amazon lookup instead of Live. Interactive call sites (e.g.
+          // checkSingleProductPrice) keep the "live" default.
+          "standard",
       );
 
       const topListings = result.topOffers;
@@ -2268,6 +2542,19 @@ exports.processUserWishlistPrices = onTaskDispatched({
 
     if (!itemName) continue;
 
+    const consecutiveFailures = itemData.consecutiveFailedChecks || 0;
+    if (consecutiveFailures >= MAX_CONSECUTIVE_WISHLIST_FAILURES) {
+      // This item hasn't resolved a match in
+      // MAX_CONSECUTIVE_WISHLIST_FAILURES straight days -- stop paying
+      // for a daily lookup (and, for Google, a failed Phase 2 plus a
+      // full Phase 1+Phase 2 retry) that keeps coming back empty. It
+      // stays suspended until the user re-links it (re-adding it, or any
+      // future "relink" action, should reset consecutiveFailedChecks).
+      console.log(`Skipping wishlist item ${itemDoc.id} ("${itemName}") -- ` +
+        `${consecutiveFailures} consecutive failed checks, needs relinking.`);
+      continue;
+    }
+
     const searchQuery = brand ? `${brand} ${itemName}` : itemName;
     console.log(`Checking wishlist prices for item: "${searchQuery}"`);
 
@@ -2287,18 +2574,39 @@ exports.processUserWishlistPrices = onTaskDispatched({
           topPrices: topUniqueOffers,
           productId: result.matchedProductId || null,
           pricesCheckedAt: admin.firestore.FieldValue.serverTimestamp(),
+          consecutiveFailedChecks: 0,
         });
         console.log(`Updated wishlist item ${itemDoc.id} with
             ${topUniqueOffers.length} offers.`);
       } else {
+        const updatedFailures = consecutiveFailures + 1;
+        const nowSuspended =
+          updatedFailures >= MAX_CONSECUTIVE_WISHLIST_FAILURES;
+        await itemDoc.ref.update({
+          consecutiveFailedChecks: updatedFailures,
+        });
         console.log(`No valid market listings found for
-            wishlist item: ${searchQuery}`);
+            wishlist item: ${searchQuery}
+            (${updatedFailures} consecutive failures${nowSuspended ?
+              "; suspending daily checks until relinked" : ""}).`);
       }
 
       await new Promise((resolve) => setTimeout(resolve, 2500));
     } catch (itemError) {
       console.error(`Failed to check prices for
         wishlist item ${itemDoc.id}:`, itemError);
+      // Count a thrown error the same as an empty result for the cap --
+      // otherwise an item that errors instead of returning zero offers
+      // (a persistently malformed query, an upstream 500, ...) would
+      // retry forever too, defeating the whole point of the cap.
+      try {
+        await itemDoc.ref.update({
+          consecutiveFailedChecks: consecutiveFailures + 1,
+        });
+      } catch (updateError) {
+        console.error(`Failed to record failure count for
+          wishlist item ${itemDoc.id}:`, updateError);
+      }
     }
   }
 
