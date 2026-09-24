@@ -27,6 +27,12 @@ admin.initializeApp();
 
 const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
 
+// Terminal Commands:
+// firebase deploy --only functions
+// firebase deploy --only hosting
+// npx eslint . --fix
+//
+
 // Receipt image parsing. Deterministic, no search: everything it needs is
 // in the image.
 const model = genAI.getGenerativeModel({
