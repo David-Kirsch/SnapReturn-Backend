@@ -1,82 +1,653 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>SnapReturn - Smart Return Deadline & Price Protection</title>
-    <style>
-        body {
-            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
-            background-color: #0f2b2e;
-            color: #ffffff;
-            margin: 0;
-            padding: 20px;
-            display: flex;
-            justify-content: center;
-            align-items: center;
-            min-height: 100vh;
-            text-align: center;
-        }
-        .container {
-            max-width: 540px;
-            padding: 40px 24px;
-            background: rgba(255, 255, 255, 0.06);
-            border-radius: 28px;
-            border: 1px solid rgba(255, 255, 255, 0.12);
-            box-shadow: 0 12px 40px rgba(0,0,0,0.4);
-        }
-        .logo {
-            font-size: 60px;
-            margin-bottom: 8px;
-        }
-        h1 {
-            font-size: 32px;
-            margin: 10px 0;
-            color: #34d399;
-            font-weight: 800;
-        }
-        p {
-            font-size: 15px;
-            color: #cbd5e1;
-            line-height: 1.6;
-        }
-        .btn {
-            display: inline-block;
-            margin-top: 24px;
-            padding: 14px 28px;
-            background: #34d399;
-            color: #064e3b;
-            font-weight: 800;
-            text-decoration: none;
-            border-radius: 14px;
-            font-size: 16px;
-            transition: transform 0.2s, background 0.2s;
-        }
-        .btn:hover {
-            background: #10b981;
-            transform: translateY(-2px);
-        }
-        .footer {
-            margin-top: 36px;
-            font-size: 13px;
-            color: #94a3b8;
-            border-top: 1px solid rgba(255, 255, 255, 0.08);
-            padding-top: 20px;
-        }
-        a { color: #34d399; text-decoration: none; }
-    </style>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>SnapReturn — Never Miss a Return Window or Price Drop Again</title>
+<meta name="description" content="SnapReturn scans your receipts, tracks every return deadline and warranty automatically, and watches for price drops so you can get money back. Coming soon to Android.">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
+<link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
+<meta property="og:title" content="SnapReturn — Never Miss a Return Window or Price Drop Again">
+<meta property="og:description" content="Snap a receipt. SnapReturn tracks every return deadline, warranty and price drop for you.">
+<meta property="og:image" content="assets/hero_graphic.webp">
+<meta property="og:type" content="website">
+<style>
+  :root{
+    --bg:#0f2b2e;
+    --bg-2:#0b2224;
+    --card:rgba(255,255,255,0.06);
+    --card-border:rgba(255,255,255,0.12);
+    --card-hi:rgba(255,255,255,0.09);
+    --accent:#34d399;
+    --accent-dark:#10b981;
+    --accent-text:#064e3b;
+    --pro:#818cf8;
+    --pro-bg:rgba(99,102,241,0.14);
+    --text:#e6eef0;
+    --text-dim:#cbd5e1;
+    --text-mute:#8fa3ab;
+    --radius:20px;
+  }
+  *{box-sizing:border-box;}
+  html{scroll-behavior:smooth;}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+    background:
+      radial-gradient(1100px 600px at 15% -10%, rgba(52,211,153,0.10), transparent 60%),
+      radial-gradient(900px 500px at 100% 0%, rgba(99,102,241,0.08), transparent 55%),
+      var(--bg);
+    color:var(--text-dim);
+    line-height:1.6;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--accent);text-decoration:none;}
+  a:hover{text-decoration:underline;}
+  img{max-width:100%;display:block;}
+  .wrap{max-width:1160px;margin:0 auto;padding:0 20px;}
+  section{padding:88px 0;}
+  h1,h2,h3{color:var(--text);font-weight:800;margin:0;}
+  .eyebrow{
+    display:inline-flex;align-items:center;gap:8px;
+    font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--accent);background:rgba(52,211,153,0.12);
+    border:1px solid rgba(52,211,153,0.28);
+    padding:7px 14px;border-radius:999px;margin-bottom:18px;
+  }
+  .lead{font-size:18px;color:var(--text-dim);}
+  .center{text-align:center;}
+  .btn{
+    display:inline-flex;align-items:center;justify-content:center;gap:8px;
+    padding:14px 26px;border-radius:14px;font-weight:800;font-size:15px;
+    cursor:pointer;border:1px solid transparent;text-decoration:none;
+    transition:transform .15s ease, background .15s ease, border-color .15s ease;
+    white-space:nowrap;
+  }
+  .btn:hover{text-decoration:none;transform:translateY(-2px);}
+  .btn-primary{background:var(--accent);color:var(--accent-text);}
+  .btn-primary:hover{background:var(--accent-dark);}
+  .btn-ghost{background:rgba(255,255,255,0.06);color:var(--text);border-color:var(--card-border);}
+  .btn-ghost:hover{background:rgba(255,255,255,0.1);}
+  .btn-block{width:100%;}
+
+  /* ---------- Nav ---------- */
+  header{
+    position:sticky;top:0;z-index:50;
+    background:rgba(15,43,46,0.82);
+    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
+    border-bottom:1px solid rgba(255,255,255,0.08);
+  }
+  .nav{display:flex;align-items:center;justify-content:space-between;padding:14px 0;}
+  .brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:800;font-size:18px;}
+  .brand img{width:32px;height:32px;border-radius:9px;}
+  .nav-links{display:flex;align-items:center;gap:30px;}
+  .nav-links a{color:var(--text-dim);font-weight:600;font-size:14.5px;}
+  .nav-links a:hover{color:var(--text);text-decoration:none;}
+  .nav-cta{display:flex;align-items:center;gap:14px;}
+  .nav-toggle{display:none;background:none;border:0;color:var(--text);font-size:26px;cursor:pointer;padding:4px 8px;}
+  @media (max-width:860px){
+    .nav-links{
+      position:absolute;top:100%;left:0;right:0;
+      background:var(--bg-2);border-bottom:1px solid rgba(255,255,255,0.08);
+      flex-direction:column;align-items:flex-start;gap:0;
+      max-height:0;overflow:hidden;transition:max-height .25s ease;
+    }
+    .nav-links.open{max-height:320px;}
+    .nav-links a{width:100%;padding:14px 20px;border-top:1px solid rgba(255,255,255,0.06);}
+    .nav-toggle{display:block;}
+    .nav-cta .btn-ghost{display:none;}
+  }
+
+  /* ---------- Hero ---------- */
+  .hero{padding:76px 0 40px;}
+  .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center;}
+  .hero h1{font-size:46px;line-height:1.12;letter-spacing:-0.01em;}
+  .hero h1 .accent{color:var(--accent);}
+  .hero p.lead{margin:20px 0 30px;max-width:520px;}
+  .hero-ctas{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:18px;}
+  .hero-note{font-size:13px;color:var(--text-mute);}
+  .stat-row{display:flex;gap:28px;margin-top:38px;flex-wrap:wrap;}
+  .stat b{display:block;color:var(--text);font-size:22px;font-weight:800;}
+  .stat span{font-size:12.5px;color:var(--text-mute);}
+  .hero-visual{position:relative;display:flex;justify-content:center;}
+  .hero-visual img{
+    width:100%;max-width:300px;border-radius:28px;
+    box-shadow:0 30px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
+  }
+  .float-card{
+    position:absolute;background:rgba(19,48,51,0.92);
+    border:1px solid var(--card-border);border-radius:16px;
+    padding:12px 16px;box-shadow:0 14px 30px rgba(0,0,0,0.4);
+    backdrop-filter:blur(6px);font-size:13px;color:var(--text);
+    display:flex;align-items:center;gap:10px;max-width:210px;
+  }
+  .float-card .ic{font-size:20px;line-height:1;}
+  .float-card b{display:block;font-size:13.5px;}
+  .float-card span{font-size:11.5px;color:var(--text-mute);}
+  .float-1{top:8%;left:-6%;}
+  .float-2{bottom:10%;right:-8%;}
+  @media (max-width:860px){
+    .float-1,.float-2{display:none;}
+  }
+
+  /* ---------- Pill bar ---------- */
+  .pillbar{
+    display:flex;flex-wrap:wrap;justify-content:center;gap:12px;
+    padding:22px 0 0;
+  }
+  .pill{
+    background:var(--card);border:1px solid var(--card-border);
+    padding:9px 16px;border-radius:999px;font-size:13.5px;color:var(--text-dim);
+    font-weight:600;
+  }
+
+  /* ---------- Section heading ---------- */
+  .sec-head{max-width:640px;margin:0 auto 56px;text-align:center;}
+  .sec-head h2{font-size:34px;letter-spacing:-0.01em;}
+  .sec-head p{margin-top:14px;font-size:16.5px;}
+
+  /* ---------- Feature rows ---------- */
+  .feature-row{
+    display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;
+    padding:52px 0;border-bottom:1px solid rgba(255,255,255,0.06);
+  }
+  .feature-row:last-of-type{border-bottom:none;}
+  .feature-row.reverse .f-text{order:2;}
+  .feature-row.reverse .f-img{order:1;}
+  .f-icon{
+    width:52px;height:52px;border-radius:14px;
+    background:rgba(52,211,153,0.14);border:1px solid rgba(52,211,153,0.28);
+    display:flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:20px;
+  }
+  .f-icon.pro{background:var(--pro-bg);border-color:rgba(129,140,248,0.35);}
+  .f-text h3{font-size:25px;margin-bottom:14px;}
+  .f-text p{font-size:15.5px;}
+  .f-list{list-style:none;padding:0;margin:20px 0 0;}
+  .f-list li{
+    display:flex;gap:10px;align-items:flex-start;font-size:14.5px;
+    color:var(--text-dim);margin-bottom:10px;
+  }
+  .f-list li:before{content:"✓";color:var(--accent);font-weight:800;flex-shrink:0;}
+  .badge-pro{
+    display:inline-block;font-size:11px;font-weight:800;letter-spacing:.04em;
+    color:var(--pro);background:var(--pro-bg);border:1px solid rgba(129,140,248,0.35);
+    padding:4px 10px;border-radius:999px;margin-bottom:14px;text-transform:uppercase;
+  }
+  .f-img{display:flex;justify-content:center;}
+  .f-img img{
+    width:100%;max-width:280px;border-radius:24px;
+    box-shadow:0 24px 60px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.08);
+  }
+  @media (max-width:820px){
+    .feature-row, .feature-row.reverse{grid-template-columns:1fr;gap:30px;}
+    .feature-row.reverse .f-text, .feature-row.reverse .f-img{order:initial;}
+    .f-img{order:-1;}
+  }
+
+  /* ---------- How it works ---------- */
+  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;}
+  .step{
+    background:var(--card);border:1px solid var(--card-border);border-radius:var(--radius);
+    padding:30px 26px;
+  }
+  .step .num{
+    width:38px;height:38px;border-radius:11px;background:var(--accent);color:var(--accent-text);
+    display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;margin-bottom:18px;
+  }
+  .step h3{font-size:18px;margin-bottom:10px;}
+  .step p{font-size:14.5px;margin:0;}
+  @media (max-width:760px){.steps{grid-template-columns:1fr;}}
+
+  /* ---------- Pricing ---------- */
+  .pricing-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;align-items:stretch;}
+  .plan{
+    background:var(--card);border:1px solid var(--card-border);border-radius:var(--radius);
+    padding:30px 26px;display:flex;flex-direction:column;position:relative;
+  }
+  .plan.highlight{
+    border-color:rgba(52,211,153,0.5);
+    background:linear-gradient(180deg, rgba(52,211,153,0.10), rgba(255,255,255,0.05));
+    transform:translateY(-8px);
+  }
+  .plan-badge{
+    position:absolute;top:-13px;left:50%;transform:translateX(-50%);
+    background:var(--accent);color:var(--accent-text);font-size:11px;font-weight:800;
+    padding:5px 14px;border-radius:999px;letter-spacing:.04em;text-transform:uppercase;
+    white-space:nowrap;
+  }
+  .plan h3{font-size:19px;margin-bottom:4px;}
+  .plan .price{margin:14px 0 4px;}
+  .plan .price b{font-size:34px;color:var(--text);font-weight:800;}
+  .plan .price span{font-size:14px;color:var(--text-mute);}
+  .plan .save{font-size:12px;color:var(--accent);font-weight:700;margin-bottom:18px;}
+  .plan .desc{font-size:13.5px;color:var(--text-mute);margin-bottom:20px;min-height:36px;}
+  .plan ul{list-style:none;padding:0;margin:0 0 24px;flex-grow:1;}
+  .plan li{
+    display:flex;gap:9px;align-items:flex-start;font-size:14px;color:var(--text-dim);
+    margin-bottom:11px;
+  }
+  .plan li:before{content:"✓";color:var(--accent);font-weight:800;flex-shrink:0;}
+  .plan.highlight li:before{color:var(--accent);}
+  @media (max-width:900px){
+    .pricing-grid{grid-template-columns:1fr;max-width:420px;margin:0 auto;}
+    .plan.highlight{transform:none;}
+  }
+  .pricing-note{text-align:center;font-size:12.5px;color:var(--text-mute);margin-top:28px;}
+
+  /* ---------- FAQ ---------- */
+  .faq{max-width:760px;margin:0 auto;}
+  .faq details{
+    background:var(--card);border:1px solid var(--card-border);border-radius:16px;
+    padding:20px 22px;margin-bottom:12px;
+  }
+  .faq summary{
+    cursor:pointer;font-weight:700;color:var(--text);font-size:15.5px;
+    list-style:none;display:flex;justify-content:space-between;align-items:center;gap:16px;
+  }
+  .faq summary::-webkit-details-marker{display:none;}
+  .faq summary:after{content:"+";font-size:22px;color:var(--accent);font-weight:400;flex-shrink:0;}
+  .faq details[open] summary:after{content:"–";}
+  .faq p{margin:14px 0 0;font-size:14.5px;color:var(--text-dim);}
+
+  /* ---------- Waitlist / CTA ---------- */
+  .cta-card{
+    background:linear-gradient(135deg, rgba(52,211,153,0.14), rgba(99,102,241,0.10));
+    border:1px solid rgba(52,211,153,0.3);border-radius:28px;
+    padding:56px 40px;text-align:center;
+  }
+  .cta-card h2{font-size:30px;margin-bottom:14px;}
+  .cta-card p{max-width:480px;margin:0 auto 30px;font-size:15.5px;}
+  .waitlist-form{display:flex;gap:10px;max-width:420px;margin:0 auto;flex-wrap:wrap;justify-content:center;}
+  .waitlist-form input[type=email]{
+    flex:1;min-width:220px;padding:14px 18px;border-radius:14px;
+    border:1px solid var(--card-border);background:rgba(255,255,255,0.07);
+    color:var(--text);font-size:15px;outline:none;
+  }
+  .waitlist-form input[type=email]::placeholder{color:var(--text-mute);}
+  .waitlist-form input[type=email]:focus{border-color:var(--accent);}
+  .waitlist-msg{margin-top:14px;font-size:13.5px;min-height:18px;}
+  .waitlist-msg.ok{color:var(--accent);}
+  .waitlist-msg.err{color:#f87171;}
+
+  /* ---------- Footer ---------- */
+  footer{border-top:1px solid rgba(255,255,255,0.08);padding:44px 0;}
+  .foot-grid{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:20px;}
+  .foot-brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:800;}
+  .foot-brand img{width:26px;height:26px;border-radius:7px;}
+  .foot-links{display:flex;gap:24px;flex-wrap:wrap;}
+  .foot-links a{font-size:13.5px;color:var(--text-mute);}
+  .foot-links a:hover{color:var(--text-dim);}
+  .foot-copy{font-size:12.5px;color:var(--text-mute);margin-top:26px;text-align:center;}
+
+  @media (max-width:860px){
+    .hero-grid{grid-template-columns:1fr;}
+    .hero h1{font-size:34px;}
+    .hero-visual{order:-1;margin-bottom:10px;}
+    section{padding:60px 0;}
+  }
+</style>
 </head>
 <body>
-    <div class="container">
-        <div class="logo">🧾📉</div>
-        <h1>SnapReturn</h1>
-        <p>Smart Return Deadline & Automated Price Protection Assistant for Android.</p>
-        <p>Never miss a return window or price drop again. Scan receipts, track warranties, and claim retailer refunds effortlessly.</p>
-        <a href="https://play.google.com/store/apps/details?id=com.davidkirsch.snapreturn" class="btn">Get it on Google Play</a>
-        <div class="footer">
-            <p>Support: <a href="mailto:david@snapreturn.app">david@snapreturn.app</a></p>
-            <p>© 2026 SnapReturn. All rights reserved.</p>
-        </div>
+
+<header>
+  <div class="wrap nav">
+    <a href="#top" class="brand"><img src="assets/logo.png" alt="SnapReturn logo">SnapReturn</a>
+    <nav class="nav-links" id="navLinks">
+      <a href="#features">Features</a>
+      <a href="#how-it-works">How It Works</a>
+      <a href="#pricing">Pricing</a>
+      <a href="#faq">FAQ</a>
+      <a href="privacy.html">Privacy</a>
+    </nav>
+    <div class="nav-cta">
+      <a href="#waitlist" class="btn btn-ghost">Join Waitlist</a>
+      <button class="nav-toggle" id="navToggle" aria-label="Toggle menu">☰</button>
     </div>
+  </div>
+</header>
+
+<main id="top">
+
+  <!-- HERO -->
+  <section class="hero">
+    <div class="wrap hero-grid">
+      <div>
+        <div class="eyebrow">🚀 Launching soon on Google Play</div>
+        <h1>Never miss a <span class="accent">return window</span> — or a <span class="accent">price drop</span> — again.</h1>
+        <p class="lead">Snap a photo of your receipt. SnapReturn reads it, finds every return deadline and warranty automatically, and keeps watching prices after you buy — so you always know when you can still get money back.</p>
+        <div class="hero-ctas">
+          <a href="#waitlist" class="btn btn-primary">Get Early Access</a>
+          <a href="#features" class="btn btn-ghost">See how it works</a>
+        </div>
+        <div class="hero-note">Free to start · Android app · No credit card required</div>
+        <div class="stat-row">
+          <div class="stat"><b>100+</b><span>retailer return policies</span></div>
+          <div class="stat"><b>3</b><span>layers of warranty tracked</span></div>
+          <div class="stat"><b>24/7</b><span>automatic price watching</span></div>
+        </div>
+      </div>
+      <div class="hero-visual">
+        <img src="assets/screenshots/shot2.webp" alt="SnapReturn home screen showing pending returns, total saved, and return window status">
+        <div class="float-card float-1">
+          <div class="ic">📉</div>
+          <div><b>Price Drop Alert!</b><span>Sony WH-1000XM5 now $254.99</span></div>
+        </div>
+        <div class="float-card float-2">
+          <div class="ic">⏰</div>
+          <div><b>8 days left</b><span>Return window closing soon</span></div>
+        </div>
+      </div>
+    </div>
+    <div class="wrap pillbar">
+      <div class="pill">🧾 Receipt Scanning</div>
+      <div class="pill">⏰ Deadline Tracking</div>
+      <div class="pill">🛡️ Warranty Passport</div>
+      <div class="pill">💰 Price Protection</div>
+      <div class="pill">📉 Wishlist Alerts</div>
+    </div>
+  </section>
+
+  <!-- FEATURES -->
+  <section id="features">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Everything your receipts should have been doing all along</h2>
+        <p>One scan is all it takes. SnapReturn turns a photo into a fully tracked return deadline, warranty record, and price watch — no manual data entry.</p>
+      </div>
+
+      <div class="feature-row">
+        <div class="f-text">
+          <div class="f-icon">🧾</div>
+          <h3>Snap a receipt, get every deadline for free</h3>
+          <p>Point your camera at any receipt. SnapReturn's AI reads the merchant, items, prices and purchase date, then calculates exactly when each item's return window closes — no typing, no guessing.</p>
+          <ul class="f-list">
+            <li>Works from a photo, a screenshot, or a barcode</li>
+            <li>Automatically splits multi-item receipts into individual deadlines</li>
+            <li>Syncs return dates straight to your phone's calendar</li>
+          </ul>
+        </div>
+        <div class="f-img"><img src="assets/screenshots/shot5.webp" alt="SnapReturn tracking screen showing returnables, warranties, and archive counts"></div>
+      </div>
+
+      <div class="feature-row reverse">
+        <div class="f-text">
+          <div class="f-icon">🏬</div>
+          <h3>Store return policies, looked up instantly</h3>
+          <p>Every retailer has different rules — and they change around the holidays. SnapReturn already knows Target's 90-day window, Best Buy's 15 days, Apple's 14 days, and rules for 100+ other retailers, including extended holiday return periods.</p>
+          <ul class="f-list">
+            <li>Verified, up-to-date return windows for 100+ stores</li>
+            <li>Flags restocking fees and "no returns on opened items" rules</li>
+            <li>Automatically finds new store policies it hasn't seen before</li>
+          </ul>
+        </div>
+        <div class="f-img"><img src="assets/screenshots/shot7.webp" alt="SnapReturn store policies screen showing return windows for Target, Best Buy, and Apple"></div>
+      </div>
+
+      <div class="feature-row">
+        <div class="f-text">
+          <div class="f-icon">🛡️</div>
+          <h3>Warranty Passport: every layer of coverage, in one place</h3>
+          <p>Most purchases are covered more than once — a store return window, a manufacturer warranty, a store protection plan, even your credit card's purchase protection. SnapReturn stacks all of them so you always know which one to use.</p>
+          <ul class="f-list">
+            <li>Tracks manufacturer, store-plan, and credit card coverage together</li>
+            <li>Shows exactly what's active and what's expiring next</li>
+            <li>One tap to see claim steps and what's required</li>
+          </ul>
+        </div>
+        <div class="f-img"><img src="assets/screenshots/shot6.webp" alt="SnapReturn Warranty Passport screen showing stacked coverage layers"></div>
+      </div>
+
+      <div class="feature-row reverse">
+        <div class="f-text">
+          <div class="badge-pro">Pro</div>
+          <div class="f-icon pro">📡</div>
+          <h3>Price Protection Radar</h3>
+          <p>Buying something isn't the end of the story — SnapReturn keeps watching. If the price drops anywhere while you're still inside your return window, it flags exactly how much you're owed, so you can get the difference refunded or simply return and rebuy.</p>
+          <ul class="f-list">
+            <li>Continuously compares your purchase price against current listings</li>
+            <li>Shows the cheaper price and where to find it</li>
+            <li>Only surfaces real, verified drops — no noise</li>
+          </ul>
+        </div>
+        <div class="f-img"><img src="assets/screenshots/shot3.webp" alt="SnapReturn Price Protection Radar showing a price drop found at Best Buy"></div>
+      </div>
+
+      <div class="feature-row">
+        <div class="f-text">
+          <div class="badge-pro">Pro</div>
+          <div class="f-icon pro">⚡</div>
+          <h3>Instant price-drop notifications</h3>
+          <p>The moment a tracked item drops in price, you get a push notification — even if you've already left the store. No need to open the app and check.</p>
+          <ul class="f-list">
+            <li>Real-time alerts the second a drop is detected</li>
+            <li>Tap straight through to the listing and the deal</li>
+            <li>Runs quietly in the background — no daily check-ins needed</li>
+          </ul>
+        </div>
+        <div class="f-img"><img src="assets/screenshots/shot4.webp" alt="Phone lock screen showing a real-time SnapReturn price drop alert notification"></div>
+      </div>
+
+      <div class="feature-row reverse">
+        <div class="f-text">
+          <div class="badge-pro">Pro</div>
+          <div class="f-icon pro">📉</div>
+          <h3>Wishlist price tracking</h3>
+          <p>Haven't bought it yet? Add it to your wishlist and SnapReturn compares live prices across major retailers, so you always buy at the lowest price instead of guessing when to pull the trigger.</p>
+          <ul class="f-list">
+            <li>Live price comparisons across major retailers</li>
+            <li>Alerts when a wishlist item hits a new low</li>
+            <li>See exactly which store has the best price right now</li>
+          </ul>
+        </div>
+        <div class="f-img"><img src="assets/screenshots/shot8.webp" alt="SnapReturn wishlist screen comparing prices for Sony headphones across retailers"></div>
+      </div>
+
+    </div>
+  </section>
+
+  <!-- HOW IT WORKS -->
+  <section id="how-it-works" style="background:rgba(255,255,255,0.02);">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>How it works</h2>
+        <p>Three steps between "I just bought something" and "I'll never forget about it."</p>
+      </div>
+      <div class="steps">
+        <div class="step">
+          <div class="num">1</div>
+          <h3>Snap a photo</h3>
+          <p>Take a picture of your receipt — paper, emailed, or a screenshot. No manual entry required.</p>
+        </div>
+        <div class="step">
+          <div class="num">2</div>
+          <h3>We find your deadlines</h3>
+          <p>SnapReturn reads the items, looks up the store's real return policy, and calculates every deadline and warranty automatically.</p>
+        </div>
+        <div class="step">
+          <div class="num">3</div>
+          <h3>Get notified in time</h3>
+          <p>A reminder before a window closes. An alert the moment a price drops. You never have to remember on your own.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PRICING -->
+  <section id="pricing">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Simple pricing, cancel anytime</h2>
+        <p>Start free. Upgrade when you want more items tracked, deeper warranty coverage, or automated price protection.</p>
+      </div>
+
+      <div class="pricing-grid">
+        <div class="plan">
+          <h3>Free</h3>
+          <div class="price"><b>$0</b></div>
+          <div class="save">&nbsp;</div>
+          <div class="desc">Try SnapReturn on your next purchase.</div>
+          <ul>
+            <li>AI receipt scanning</li>
+            <li>3 items tracked at a time</li>
+            <li>Return deadline &amp; calendar sync</li>
+            <li>Basic warranty tracking</li>
+          </ul>
+          <a href="#waitlist" class="btn btn-ghost btn-block">Get Early Access</a>
+        </div>
+
+        <div class="plan highlight">
+          <div class="plan-badge">Most Popular</div>
+          <h3>Premium</h3>
+          <div class="price"><b>$4.99</b><span>/mo</span></div>
+          <div class="save">or $39.99/yr — save ~33%</div>
+          <div class="desc">For anyone who shops regularly and wants it all tracked automatically.</div>
+          <ul>
+            <li>Unlimited receipt scans*</li>
+            <li>Track up to 50 active returns at once</li>
+            <li>Instant policies for 100+ retailers</li>
+            <li>Full Warranty Passport (all coverage layers)</li>
+            <li>Smart deadline notifications</li>
+            <li>Ads removed</li>
+          </ul>
+          <a href="#waitlist" class="btn btn-primary btn-block">Get Early Access</a>
+        </div>
+
+        <div class="plan">
+          <h3>Pro</h3>
+          <div class="price"><b>$7.99</b><span>/mo</span></div>
+          <div class="save">or $64.99/yr — save ~33%</div>
+          <div class="desc">Everything in Premium, plus automated price protection.</div>
+          <ul>
+            <li>Everything in Premium</li>
+            <li>Automated price drop alerts</li>
+            <li>Price Protection Radar</li>
+            <li>Wishlist price tracking</li>
+            <li>Priority concierge support</li>
+            <li>All ads removed</li>
+          </ul>
+          <a href="#waitlist" class="btn btn-ghost btn-block">Get Early Access</a>
+        </div>
+      </div>
+      <p class="pricing-note">*Up to your plan's active-item limit monitored simultaneously. Subscriptions renew automatically and can be cancelled anytime in Google Play.</p>
+    </div>
+  </section>
+
+  <!-- FAQ -->
+  <section id="faq" style="background:rgba(255,255,255,0.02);">
+    <div class="wrap">
+      <div class="sec-head">
+        <h2>Frequently asked questions</h2>
+      </div>
+      <div class="faq">
+        <details open>
+          <summary>Which stores does SnapReturn support?</summary>
+          <p>SnapReturn already covers return policies for 100+ major retailers, including holiday-extended windows, and automatically looks up a store's policy the first time it sees a receipt from a retailer it hasn't verified yet.</p>
+        </details>
+        <details>
+          <summary>How does price protection actually work?</summary>
+          <p>Once you scan a receipt, SnapReturn keeps comparing the price you paid against current listings for that item. If a genuine, verified drop shows up while you're still within your return window, it surfaces the details — the new price and where it's listed — so you can request a price match or return and rebuy at the lower price.</p>
+        </details>
+        <details>
+          <summary>Is my receipt and purchase data private?</summary>
+          <p>Yes — your receipts and purchase history are yours. See the full <a href="privacy.html">Privacy Policy</a> for exactly what's collected and how it's used.</p>
+        </details>
+        <details>
+          <summary>Do I still need to keep my paper receipt?</summary>
+          <p>SnapReturn keeps a digital copy for you to reference or share, but some stores still require the original paper receipt (or the card used) for an in-person return — worth keeping until the return window closes, just in case.</p>
+        </details>
+        <details>
+          <summary>Can I cancel my subscription anytime?</summary>
+          <p>Yes. Premium and Pro are both managed through Google Play and can be cancelled anytime — you'll keep access until the end of your current billing period.</p>
+        </details>
+        <details>
+          <summary>Is there an iOS version?</summary>
+          <p>SnapReturn is launching on Android first, with an iOS version in development. Join the waitlist below and we'll let you know the moment it's available on your platform.</p>
+        </details>
+      </div>
+    </div>
+  </section>
+
+  <!-- WAITLIST / FINAL CTA -->
+  <section id="waitlist">
+    <div class="wrap">
+      <div class="cta-card">
+        <h2>Be the first to know when SnapReturn launches</h2>
+        <p>We're finishing up final review on Google Play. Drop your email and we'll notify you the moment SnapReturn is live — no spam, just a launch heads-up.</p>
+        <form class="waitlist-form" id="waitlistForm">
+          <input type="email" id="waitlistEmail" placeholder="you@email.com" required aria-label="Email address">
+          <button type="submit" class="btn btn-primary" id="waitlistBtn">Notify Me</button>
+        </form>
+        <div class="waitlist-msg" id="waitlistMsg"></div>
+      </div>
+    </div>
+  </section>
+
+</main>
+
+<footer>
+  <div class="wrap">
+    <div class="foot-grid">
+      <a href="#top" class="foot-brand"><img src="assets/logo.png" alt="SnapReturn logo">SnapReturn</a>
+      <div class="foot-links">
+        <a href="#features">Features</a>
+        <a href="#pricing">Pricing</a>
+        <a href="#faq">FAQ</a>
+        <a href="privacy.html">Privacy Policy</a>
+        <a href="mailto:david@snapreturn.app">Support</a>
+      </div>
+    </div>
+    <div class="foot-copy">© 2026 SnapReturn. All rights reserved.</div>
+  </div>
+</footer>
+
+<script>
+  // Mobile nav toggle
+  document.getElementById('navToggle').addEventListener('click', function(){
+    document.getElementById('navLinks').classList.toggle('open');
+  });
+  document.querySelectorAll('#navLinks a').forEach(function(a){
+    a.addEventListener('click', function(){ document.getElementById('navLinks').classList.remove('open'); });
+  });
+
+  // Waitlist form submit
+  var WAITLIST_ENDPOINT = 'https://us-central1-snapreturn-2026.cloudfunctions.net/joinWaitlist';
+  document.getElementById('waitlistForm').addEventListener('submit', function(e){
+    e.preventDefault();
+    var emailInput = document.getElementById('waitlistEmail');
+    var btn = document.getElementById('waitlistBtn');
+    var msg = document.getElementById('waitlistMsg');
+    var email = emailInput.value.trim();
+    msg.textContent = '';
+    msg.className = 'waitlist-msg';
+
+    btn.disabled = true;
+    btn.textContent = 'Joining…';
+
+    fetch(WAITLIST_ENDPOINT, {
+      method: 'POST',
+      headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({email: email, source: 'website'})
+    })
+      .then(function(res){
+        if(!res.ok) throw new Error('bad status');
+        return res.json();
+      })
+      .then(function(){
+        msg.textContent = "You're on the list! We'll email you the moment SnapReturn launches.";
+        msg.className = 'waitlist-msg ok';
+        emailInput.value = '';
+        btn.textContent = 'Notify Me';
+        btn.disabled = false;
+      })
+      .catch(function(){
+        msg.textContent = "Something went wrong — please try again, or email david@snapreturn.app directly.";
+        msg.className = 'waitlist-msg err';
+        btn.textContent = 'Notify Me';
+        btn.disabled = false;
+      });
+  });
+</script>
+
 </body>
 </html>

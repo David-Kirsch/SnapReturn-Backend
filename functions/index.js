@@ -4263,3 +4263,57 @@ exports.renameTelegramTopicOnTierChange = onDocumentWritten(
       }
     },
 );
+
+// Marketing-site waitlist signup. Validates an email, stores it in
+// Firestore (deduped by email), and pings David on Telegram so signups
+// are visible in real time without needing to check the console.
+exports.joinWaitlist = onRequest({cors: true}, async (req, res) => {
+  if (req.method !== "POST") {
+    res.status(405).json({error: "Method not allowed"});
+    return;
+  }
+
+  try {
+    const body = req.body || {};
+    const rawEmail = typeof body.email === "string" ? body.email.trim() : "";
+    const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+    if (!rawEmail || !emailPattern.test(rawEmail)) {
+      res.status(400).json({error: "A valid email address is required."});
+      return;
+    }
+
+    const email = rawEmail.toLowerCase();
+    const source = typeof body.source === "string" && body.source ?
+      body.source.slice(0, 60) :
+      "website";
+
+    const docId = Buffer.from(email).toString("base64url");
+    const waitlistRef = admin.firestore().collection("waitlist").doc(docId);
+    const existing = await waitlistRef.get();
+
+    if (!existing.exists) {
+      await waitlistRef.set({
+        email,
+        source,
+        createdAt: admin.firestore.FieldValue.serverTimestamp(),
+      });
+
+      try {
+        const notifyText = `🚀 <b>New SnapReturn waitlist signup</b>\n` +
+          `${escapeTelegramHtml(email)}\n` +
+          `(source: ${escapeTelegramHtml(source)})`;
+        await sendTelegramMessage(notifyText);
+      } catch (notifyError) {
+        console.error(
+            "Error notifying Telegram of waitlist signup:", notifyError,
+        );
+      }
+    }
+
+    res.status(200).json({ok: true});
+  } catch (error) {
+    console.error("joinWaitlist failed:", error);
+    res.status(500).json({error: "Something went wrong. Please try again."});
+  }
+});
