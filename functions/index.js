@@ -2442,7 +2442,23 @@ exports.processUserPrices = onTaskDispatched({
 
           if (isFirstDrop || isLowerDrop) {
             freshItems[itemIndex].lastAlertedPrice = bestListing.base_price;
+          } else if (!isPriceDrop && lastAlerted != null) {
+            // Price recovered back to/above what the user paid. Clear the
+            // alert ratchet instead of leaving it at the old dropped price --
+            // showDeal (TaskList.kt) and the hero-banner/paywall-teaser
+            // fallbacks (TaskDetailViewCard.kt) key directly off
+            // lastAlertedPrice, so leaving it set here would keep those
+            // showing a "deal" that's no longer real. It also means a later
+            // drop that doesn't go as low as this one still counts as a
+            // fresh alert instead of being silently swallowed by the "only
+            // alert on something lower than last time" rule above.
+            freshItems[itemIndex].lastAlertedPrice = null;
           }
+
+          // Confirmed a live listing today -- any previous streak of empty
+          // results (see the miss-streak handling below) was a blip, not
+          // the item actually disappearing.
+          freshItems[itemIndex].priceCheckMissStreak = 0;
 
           if (freshItems[itemIndex].priceTrackingUntil ||
               itemsArray[itemIndex].priceTrackingUntil) {
@@ -2470,6 +2486,34 @@ exports.processUserPrices = onTaskDispatched({
             searchKeyword,
             price: bestListing.base_price,
             merchant: bestListing.seller_name,
+          });
+        }
+      } else {
+        // No valid listing found today, even after fetchBestMarketPrice's
+        // own same-day retry with a fresh search. Don't treat a single
+        // empty day as "the item/deal is gone" -- that's as likely to be a
+        // transient DataForSEO hiccup as a real disappearance. But after 2
+        // consecutive empty days, the stored price/listings are more
+        // likely stale than temporarily unavailable, so clear them rather
+        // than let a days-old drop banner (or the showDeal badge/paywall
+        // teaser, which key off lastAlertedPrice) linger indefinitely with
+        // no way to confirm it's still true.
+        const missStreak = (item.priceCheckMissStreak || 0) + 1;
+        const freshDoc = await receiptRef.get();
+        const freshData = freshDoc.exists ? freshDoc.data() : {};
+        const freshItems = freshData.items || itemsArray;
+        if (freshItems[itemIndex]) {
+          freshItems[itemIndex].priceCheckMissStreak = missStreak;
+          if (missStreak >= 2) {
+            freshItems[itemIndex].marketListings = [];
+            freshItems[itemIndex].lowestMarketPrice = null;
+            freshItems[itemIndex].bestMerchantName = null;
+            freshItems[itemIndex].bestMerchantUrl = null;
+            freshItems[itemIndex].lastAlertedPrice = null;
+          }
+          await receiptRef.update({
+            items: freshItems,
+            updatedAt: Date.now(),
           });
         }
       }
@@ -2590,9 +2634,21 @@ exports.processUserWishlistPrices = onTaskDispatched({
         const updatedFailures = consecutiveFailures + 1;
         const nowSuspended =
           updatedFailures >= MAX_CONSECUTIVE_WISHLIST_FAILURES;
-        await itemDoc.ref.update({
+        const failureUpdate = {
           consecutiveFailedChecks: updatedFailures,
-        });
+        };
+        if (nowSuspended) {
+          // This item is about to stop getting checked entirely (see the
+          // cap check at the top of this loop) -- clear the last-known
+          // topPrices/productId rather than leaving them in place, since
+          // they'll otherwise keep looking like a live, current price with
+          // no indication they haven't been refreshed. The app surfaces
+          // this suspended state (via consecutiveFailedChecks) and lets
+          // the user manually search again, which resets the counter.
+          failureUpdate.topPrices = [];
+          failureUpdate.productId = null;
+        }
+        await itemDoc.ref.update(failureUpdate);
         console.log(`No valid market listings found for
             wishlist item: ${searchQuery}
             (${updatedFailures} consecutive failures${nowSuspended ?
@@ -3565,6 +3621,12 @@ exports.searchProductsWithDataForSeo = onCall({
         if (!imageUrl) continue;
         const rawSeller = item.seller || item.merchant || "";
         if (!matchesMerchant(rawSeller, merchant)) continue;
+        // A seller string like "Walmart - SomeThirdPartyCo" still
+        // contains "walmart" and passes matchesMerchant above, but it's a
+        // marketplace third-party listing, not this receipt's own
+        // retailer -- same guard fetchGoogleShoppingBestPrice already
+        // applies for the price-drop tracking path.
+        if (isMarketplaceThirdPartySeller(rawSeller.toLowerCase())) continue;
         validProducts.push({
           productId: productId,
           title: item.title || query,
@@ -3626,6 +3688,12 @@ exports.searchProductsWithDataForSeo = onCall({
       const isBlacklisted = BLACKLISTED_RETAILERS.some((b) =>
         lowerSeller.includes(b.toLowerCase()));
       if (isBlacklisted) continue;
+      // Same marketplace-third-party guard as the receipt-context branch
+      // above and fetchGoogleShoppingWishlistPrices -- BLACKLISTED_RETAILERS
+      // only screens out known resale/low-trust sites (eBay, Mercari, ...),
+      // not a "Walmart - SomeThirdPartyCo" style listing on an otherwise
+      // trusted retailer's own marketplace.
+      if (isMarketplaceThirdPartySeller(lowerSeller)) continue;
 
       validProducts.push({
         productId: productId,
@@ -3770,6 +3838,14 @@ exports.checkSingleProductPrice = onCall({
 
       if (isPriceDrop) {
         freshItems[targetIdx].lastAlertedPrice = bestListing.base_price;
+      } else if (previousLastAlertedPrice != null) {
+        // Price recovered back to/above what the user paid -- clear the
+        // stored alert price rather than leaving it stale. showDeal
+        // (TaskList.kt) and the hero-banner/paywall-teaser fallbacks
+        // (TaskDetailViewCard.kt) key directly off lastAlertedPrice, so
+        // leaving it set here would keep those showing a "deal" that's no
+        // longer real. Same fix as processUserPrices' nightly check.
+        freshItems[targetIdx].lastAlertedPrice = null;
       }
 
       // Preserve stockImageUrl, priceTrackingActive, and priceTrackingUntil

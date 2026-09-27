@@ -6,7 +6,7 @@
 <title>SnapReturn: never miss a return window again</title>
 <meta name="description" content="SnapReturn tracks your receipts, return deadlines, price drops and warranties so you always get your money back in time. Launching soon on Google Play.">
 <meta name="theme-color" content="#0f2b2e">
-<link rel="icon" type="image/png" sizes="62x62" href="assets/favicon-32.png">
+<link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
 <link rel="preload" href="assets/fonts/poppins-bold.woff2" as="font" type="font/woff2" crossorigin>
@@ -75,7 +75,7 @@ h1{margin:0;font-size:clamp(2.6rem,6vw,4.6rem);line-height:1.02;letter-spacing:-
 @media (max-width:860px){
   .hero{padding:44px 0 40px}
   .hero .wrap{grid-template-columns:1fr}
-  .hero-stage{height:520px;transform:scale(.8);transform-origin:top center;margin-bottom:-100px}
+  .hero-stage{height:700px;transform:scale(.7);transform-origin:top center;margin:10px 0 -200px}
 }
 
 /* ---------- phone + shared mock UI ---------- */
@@ -122,7 +122,7 @@ h1{margin:0;font-size:clamp(2.6rem,6vw,4.6rem);line-height:1.02;letter-spacing:-
   .copy p{font-size:.93rem;margin:0}
   .copy .kicker{margin-bottom:4px}
   .copy ul,.copy .progress{display:none}
-  .stage-box{height:auto}
+  .stage-box{height:auto;margin-top:14px}
 }
 
 /* scan chapter */
@@ -391,8 +391,8 @@ footer a{color:#d6ebe5}
         <div class="chart-foot"><span><b>Sep 27</b>Purchased</span><span style="text-align:right"><b>Oct 12</b>Return by</span></div>
         <div class="drop-badge" style="opacity:0">-$51.99</div>
       </div>
-      <div class="phone fly" style="top:120px"><div class="screen"><img src="assets/features/price-drop-item.webp" alt=""></div></div>
-      <img class="notif fly" src="assets/features/notif-price-drop.webp" alt="" style="top:40px">
+      <div class="phone fly" style="top:52px"><div class="screen"><img src="assets/features/price-drop-item.webp" alt=""></div></div>
+      <img class="notif fly" src="assets/features/notif-price-drop.webp" alt="" style="top:24px">
       <div class="card row-card opt fly" style="top:470px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 10h16l-1.5-5h-13zM5 10v10h14V10M10 20v-5h4v5"/></svg></div><div><b>Request a price adjustment</b><em>Best Buy refunds the $51.99</em></div></div>
       <div class="card row-card opt fly" style="top:568px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M20 20v-6h-6M5 15a7 7 0 0 0 12.5 2M19 9A7 7 0 0 0 6.5 7"/></svg></div><div><b>Or rebuy it and return the original</b><em>Using your original receipt</em></div></div>
     </div></div>
@@ -583,37 +583,37 @@ footer a{color:#d6ebe5}
     },
     remind:function(p,c){
       var s=c.stage, sc=s.querySelector('.slider-card');
-      var inA=eb(seg(p,.02,.1)), outA=seg(p,.46,.52);
-      show(sc,cl(inA)*(1-outA),'scale('+(lerp(.6,1,cl(inA))*(1-.1*outA))+')');
+      var inA=eb(seg(p,.02,.1)), outA=seg(p,.42,.47);
+      show(sc,cl(inA)*Math.pow(1-outA,2),'translateY('+(-24*outA)+'px) scale('+(lerp(.6,1,cl(inA))*(1-.08*outA))+')');
       var v=p<.2?lerp(3,14,seg(p,.1,.2)):lerp(14,4,seg(p,.22,.34)); v=Math.max(3,Math.min(14,v));
       sc.querySelector('.days').textContent=Math.round(v);
       var f=(v-3)/11*100; sc.querySelector('.fill').style.width=f+'%'; sc.querySelector('.knob').style.left=f+'%';
       var n=s.querySelector('.notif'), nt=seg(p,.36,.44);
-      show(n,cl(nt*2)*(1-outA),'translateY('+lerp(260,0,eo(nt))+'px)');
-      var cc=s.querySelector('.cal-card'), ct=seg(p,.52,.6); show(cc,ct,'scale('+(ct?lerp(.85,1,eo(ct)):.85)+')');
+      show(n,cl(nt*2)*Math.pow(1-outA,2),'translateY('+(lerp(260,0,eo(nt))+30*outA)+'px)');
+      var cc=s.querySelector('.cal-card'), ct=seg(p,.51,.58); show(cc,ct,'scale('+(ct?lerp(.85,1,eo(ct)):.85)+')');
       var ev=seg(p,.64,.7), ed=s.querySelector('.d.ev'); ed.style.setProperty('--ev',ev?eb(ev):0); ed.style.setProperty('--c',ev>.5?'#fff':'#10201f');
       var rc=s.querySelector('.row-card'), rt=seg(p,.74,.8); show(rc,rt,'scale('+(rt?eb(rt):0)+')');
     },
     drop:function(p,c){
       var s=c.stage, card=s.querySelector('.chart-card');
-      var inA=eb(seg(p,.02,.1)), outA=seg(p,.46,.52);
-      show(card,cl(inA)*(1-outA),'scale('+(lerp(.7,1,cl(inA))-.1*outA)+')');
+      var inA=eb(seg(p,.02,.1)), outA=seg(p,.42,.47);
+      show(card,cl(inA)*Math.pow(1-outA,2),'translateY('+(-24*outA)+'px) scale('+(lerp(.7,1,cl(inA))-.08*outA)+')');
       var path=document.getElementById('dropPath'), L=path.getTotalLength(), t=seg(p,.1,.38);
       path.style.strokeDasharray=L; path.style.strokeDashoffset=L*(1-t);
       var pt=path.getPointAtLength(L*t), dot=document.getElementById('dropDot'); dot.setAttribute('cx',pt.x); dot.setAttribute('cy',pt.y);
       var dn=seg(p,.26,.3); document.getElementById('dropNew').setAttribute('opacity',dn);
       var bd=s.querySelector('.drop-badge'); bd.style.opacity=dn; bd.style.transform='scale('+(dn?eb(dn):0)+')';
-      var ph=s.querySelector('.phone'), pr=eo(seg(p,.5,.6)); show(ph,pr>0?1:0,'translateY('+lerp(640,0,pr)+'px)');
+      var ph=s.querySelector('.phone'), pr=eo(seg(p,.48,.58)); show(ph,pr>0?1:0,'translateY('+lerp(640,0,pr)+'px)');
       var n=s.querySelector('.notif'), nt=seg(p,.6,.68); show(n,cl(nt*2),'translateY('+lerp(-140,0,eo(nt))+'px)');
       s.querySelectorAll('.opt').forEach(function(o,i){var ot=seg(p,.72+i*.08,.78+i*.08);show(o,ot,'scale('+(ot?eb(ot):0)+')');});
     },
     warranty:function(p,c){
-      var s=c.stage, ph=s.querySelector('.phone'), pr=eo(seg(p,0,.08)), out=seg(p,.46,.52);
+      var s=c.stage, ph=s.querySelector('.phone'), pr=eo(seg(p,0,.08)), out=seg(p,.42,.47);
       show(ph,pr>0?1:0,'translateY('+lerp(500,0,pr)+'px)');
-      s.querySelectorAll('.cov').forEach(function(cv,i){var side=i%2?1:-1, t=eo(seg(p,.1+i*.07,.18+i*.07));show(cv,cl(t*2)*(1-out),'translateX('+(side*lerp(420,0,t)+side*out*420)+'px)');});
-      var cc=s.querySelector('.claim-card'), ct=seg(p,.52,.6); show(cc,ct,'scale('+(ct?lerp(.85,1,eo(ct)):.85)+')');
+      s.querySelectorAll('.cov').forEach(function(cv,i){var side=i%2?1:-1, t=eo(seg(p,.1+i*.07,.18+i*.07));show(cv,cl(t*1.6)*Math.pow(1-out,2),'translateX('+(side*(lerp(-140,0,t)-60*out))+'px) scale('+(lerp(.7,1,t)-.15*out)+')');});
+      var cc=s.querySelector('.claim-card'), ct=seg(p,.51,.58); show(cc,ct,'scale('+(ct?lerp(.85,1,eo(ct)):.85)+')');
       var st=s.querySelectorAll('.step'), cur=Math.floor(cl((p-.6)/.34)*3.999);
-      st.forEach(function(e,i){var vis=seg(p,.54+i*.03,.58+i*.03);e.style.opacity=vis;e.classList.toggle('on',p>.6&&i===cur);});
+      st.forEach(function(e,i){var vis=seg(p,.53+i*.03,.57+i*.03);e.style.opacity=vis;e.classList.toggle('on',p>.6&&i===cur);});
     },
     wish:function(p,c){
       var s=c.stage, scr=s.querySelector('.screen'), H=scr.clientHeight||648;
