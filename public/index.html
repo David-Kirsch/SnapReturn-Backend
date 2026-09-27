@@ -1,653 +1,657 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-<meta charset="UTF-8">
-<meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>SnapReturn — Never Miss a Return Window or Price Drop Again</title>
-<meta name="description" content="SnapReturn scans your receipts, tracks every return deadline and warranty automatically, and watches for price drops so you can get money back. Coming soon to Android.">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>SnapReturn: never miss a return window again</title>
+<meta name="description" content="SnapReturn tracks your receipts, return deadlines, price drops and warranties so you always get your money back in time. Launching soon on Google Play.">
+<meta name="theme-color" content="#0f2b2e">
 <link rel="icon" type="image/png" sizes="32x32" href="assets/favicon-32.png">
 <link rel="icon" type="image/png" sizes="16x16" href="assets/favicon-16.png">
 <link rel="apple-touch-icon" href="assets/apple-touch-icon.png">
-<meta property="og:title" content="SnapReturn — Never Miss a Return Window or Price Drop Again">
-<meta property="og:description" content="Snap a receipt. SnapReturn tracks every return deadline, warranty and price drop for you.">
-<meta property="og:image" content="assets/hero_graphic.webp">
-<meta property="og:type" content="website">
+<link rel="preload" href="assets/fonts/poppins-bold.woff2" as="font" type="font/woff2" crossorigin>
 <style>
-  :root{
-    --bg:#0f2b2e;
-    --bg-2:#0b2224;
-    --card:rgba(255,255,255,0.06);
-    --card-border:rgba(255,255,255,0.12);
-    --card-hi:rgba(255,255,255,0.09);
-    --accent:#34d399;
-    --accent-dark:#10b981;
-    --accent-text:#064e3b;
-    --pro:#818cf8;
-    --pro-bg:rgba(99,102,241,0.14);
-    --text:#e6eef0;
-    --text-dim:#cbd5e1;
-    --text-mute:#8fa3ab;
-    --radius:20px;
-  }
-  *{box-sizing:border-box;}
-  html{scroll-behavior:smooth;}
-  body{
-    margin:0;
-    font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
-    background:
-      radial-gradient(1100px 600px at 15% -10%, rgba(52,211,153,0.10), transparent 60%),
-      radial-gradient(900px 500px at 100% 0%, rgba(99,102,241,0.08), transparent 55%),
-      var(--bg);
-    color:var(--text-dim);
-    line-height:1.6;
-    -webkit-font-smoothing:antialiased;
-  }
-  a{color:var(--accent);text-decoration:none;}
-  a:hover{text-decoration:underline;}
-  img{max-width:100%;display:block;}
-  .wrap{max-width:1160px;margin:0 auto;padding:0 20px;}
-  section{padding:88px 0;}
-  h1,h2,h3{color:var(--text);font-weight:800;margin:0;}
-  .eyebrow{
-    display:inline-flex;align-items:center;gap:8px;
-    font-size:12px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;
-    color:var(--accent);background:rgba(52,211,153,0.12);
-    border:1px solid rgba(52,211,153,0.28);
-    padding:7px 14px;border-radius:999px;margin-bottom:18px;
-  }
-  .lead{font-size:18px;color:var(--text-dim);}
-  .center{text-align:center;}
-  .btn{
-    display:inline-flex;align-items:center;justify-content:center;gap:8px;
-    padding:14px 26px;border-radius:14px;font-weight:800;font-size:15px;
-    cursor:pointer;border:1px solid transparent;text-decoration:none;
-    transition:transform .15s ease, background .15s ease, border-color .15s ease;
-    white-space:nowrap;
-  }
-  .btn:hover{text-decoration:none;transform:translateY(-2px);}
-  .btn-primary{background:var(--accent);color:var(--accent-text);}
-  .btn-primary:hover{background:var(--accent-dark);}
-  .btn-ghost{background:rgba(255,255,255,0.06);color:var(--text);border-color:var(--card-border);}
-  .btn-ghost:hover{background:rgba(255,255,255,0.1);}
-  .btn-block{width:100%;}
+@font-face{font-family:"Poppins";src:url(assets/fonts/poppins-regular.woff2) format("woff2");font-weight:400;font-display:swap}
+@font-face{font-family:"Poppins";src:url(assets/fonts/poppins-medium.woff2) format("woff2");font-weight:500;font-display:swap}
+@font-face{font-family:"Poppins";src:url(assets/fonts/poppins-bold.woff2) format("woff2");font-weight:700;font-display:swap}
+:root{
+  --bg:#0f2b2e; --deep:#0a1f21; --teal:#1a6d6e; --mint:#34d399; --mint-soft:#c8f0e2;
+  --paper:#f7f5ef; --ink:#10201f; --muted:#9dbfb8; --alert:#ef4444;
+  --font:"Poppins",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  --nav-h:68px;
+}
+*,*::before,*::after{box-sizing:border-box}
+html{scroll-behavior:smooth;scroll-padding-top:calc(var(--nav-h) + env(safe-area-inset-top,0px))}
+body{margin:0;background:var(--bg);color:#fff;font-family:var(--font);font-size:17px;line-height:1.6;-webkit-font-smoothing:antialiased;padding-bottom:env(safe-area-inset-bottom,0px)}
+img{max-width:100%;display:block}
+a{color:inherit}
+:focus-visible{outline:3px solid var(--mint);outline-offset:3px;border-radius:6px}
+.wrap{width:min(1160px,100% - 40px);margin-inline:auto}
+.pro{display:inline-block;font-size:.72rem;font-weight:700;line-height:1;padding:.42em .7em;border-radius:99px;background:var(--mint);color:var(--ink);vertical-align:.25em;margin-left:.5em;letter-spacing:.02em}
 
-  /* ---------- Nav ---------- */
-  header{
-    position:sticky;top:0;z-index:50;
-    background:rgba(15,43,46,0.82);
-    backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px);
-    border-bottom:1px solid rgba(255,255,255,0.08);
-  }
-  .nav{display:flex;align-items:center;justify-content:space-between;padding:14px 0;}
-  .brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:800;font-size:18px;}
-  .brand img{width:32px;height:32px;border-radius:9px;}
-  .nav-links{display:flex;align-items:center;gap:30px;}
-  .nav-links a{color:var(--text-dim);font-weight:600;font-size:14.5px;}
-  .nav-links a:hover{color:var(--text);text-decoration:none;}
-  .nav-cta{display:flex;align-items:center;gap:14px;}
-  .nav-toggle{display:none;background:none;border:0;color:var(--text);font-size:26px;cursor:pointer;padding:4px 8px;}
-  @media (max-width:860px){
-    .nav-links{
-      position:absolute;top:100%;left:0;right:0;
-      background:var(--bg-2);border-bottom:1px solid rgba(255,255,255,0.08);
-      flex-direction:column;align-items:flex-start;gap:0;
-      max-height:0;overflow:hidden;transition:max-height .25s ease;
-    }
-    .nav-links.open{max-height:320px;}
-    .nav-links a{width:100%;padding:14px 20px;border-top:1px solid rgba(255,255,255,0.06);}
-    .nav-toggle{display:block;}
-    .nav-cta .btn-ghost{display:none;}
-  }
+/* ---------- nav ---------- */
+.nav{position:sticky;top:0;z-index:50;padding-top:env(safe-area-inset-top,0px);background:rgba(10,31,33,.82);backdrop-filter:blur(12px);-webkit-backdrop-filter:blur(12px);border-bottom:1px solid rgba(52,211,153,.12)}
+.nav .wrap{height:var(--nav-h);display:flex;align-items:center;gap:28px}
+.brand{display:flex;align-items:center;gap:10px;text-decoration:none;font-weight:700;font-size:1.2rem}
+.brand img{width:34px;height:34px;border-radius:9px}
+.brand span b{color:var(--mint);font-weight:700}
+.nav-links{display:flex;gap:26px;margin-left:auto;list-style:none;padding:0}
+.nav-links a{text-decoration:none;color:#d6ebe5;font-size:.95rem}
+.nav-links a:hover{color:#fff}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;font:600 1rem/1 var(--font);font-weight:700;border:0;border-radius:99px;padding:15px 26px;cursor:pointer;text-decoration:none;transition:transform .15s ease,background .15s ease}
+.btn-mint{background:var(--mint);color:var(--ink)}
+.btn-mint:hover{background:#5ee0b0}
+.btn:active{transform:scale(.97)}
+.nav .btn{padding:11px 20px;font-size:.92rem}
+.menu-btn{display:none;margin-left:auto;background:none;border:0;color:#fff;padding:8px;cursor:pointer}
+.menu-btn svg{width:28px;height:28px}
+@media (max-width:860px){
+  .nav-links{display:none;position:absolute;top:calc(var(--nav-h) + env(safe-area-inset-top,0px));left:0;right:0;flex-direction:column;gap:0;margin:0;background:var(--deep);border-bottom:1px solid rgba(52,211,153,.15)}
+  .nav-links.open{display:flex}
+  .nav-links a{display:block;padding:16px 24px;font-size:1.05rem}
+  .nav .btn{display:none}
+  .menu-btn{display:block}
+}
 
-  /* ---------- Hero ---------- */
-  .hero{padding:76px 0 40px;}
-  .hero-grid{display:grid;grid-template-columns:1.05fr .95fr;gap:56px;align-items:center;}
-  .hero h1{font-size:46px;line-height:1.12;letter-spacing:-0.01em;}
-  .hero h1 .accent{color:var(--accent);}
-  .hero p.lead{margin:20px 0 30px;max-width:520px;}
-  .hero-ctas{display:flex;flex-wrap:wrap;gap:14px;margin-bottom:18px;}
-  .hero-note{font-size:13px;color:var(--text-mute);}
-  .stat-row{display:flex;gap:28px;margin-top:38px;flex-wrap:wrap;}
-  .stat b{display:block;color:var(--text);font-size:22px;font-weight:800;}
-  .stat span{font-size:12.5px;color:var(--text-mute);}
-  .hero-visual{position:relative;display:flex;justify-content:center;}
-  .hero-visual img{
-    width:100%;max-width:300px;border-radius:28px;
-    box-shadow:0 30px 80px rgba(0,0,0,0.55), 0 0 0 1px rgba(255,255,255,0.08);
-  }
-  .float-card{
-    position:absolute;background:rgba(19,48,51,0.92);
-    border:1px solid var(--card-border);border-radius:16px;
-    padding:12px 16px;box-shadow:0 14px 30px rgba(0,0,0,0.4);
-    backdrop-filter:blur(6px);font-size:13px;color:var(--text);
-    display:flex;align-items:center;gap:10px;max-width:210px;
-  }
-  .float-card .ic{font-size:20px;line-height:1;}
-  .float-card b{display:block;font-size:13.5px;}
-  .float-card span{font-size:11.5px;color:var(--text-mute);}
-  .float-1{top:8%;left:-6%;}
-  .float-2{bottom:10%;right:-8%;}
-  @media (max-width:860px){
-    .float-1,.float-2{display:none;}
-  }
+/* ---------- hero ---------- */
+.hero{position:relative;z-index:0;overflow-x:clip;padding:72px 0 96px}
+.hero::before{content:"";position:absolute;z-index:-1;inset:auto -20% -40% auto;width:900px;height:900px;background:radial-gradient(circle,rgba(52,211,153,.16),transparent 62%);pointer-events:none}
+.hero .wrap{display:grid;grid-template-columns:1.1fr .9fr;gap:40px;align-items:center}
+.hook{margin:0 0 22px;font-size:clamp(1.15rem,2.2vw,1.45rem);font-weight:500;color:var(--muted);line-height:1.45}
+.hook span{display:block;opacity:0;transform:translateY(14px);animation:hookIn .5s cubic-bezier(.2,.8,.2,1) forwards}
+.hook span:nth-child(1){animation-delay:.15s}
+.hook span:nth-child(2){animation-delay:.75s}
+.hook span:nth-child(3){animation-delay:1.35s;color:#ff8a8a}
+.hook span:nth-child(3) s{text-decoration-thickness:3px;text-decoration-color:var(--alert)}
+h1{margin:0;font-size:clamp(2.6rem,6vw,4.6rem);line-height:1.02;letter-spacing:-.025em;font-weight:700;opacity:0;animation:hookIn .7s cubic-bezier(.2,.8,.2,1) 2s forwards}
+.hero-sub{max-width:34em;color:#d3e8e2;font-size:1.1rem;margin:22px 0 32px;opacity:0;animation:hookIn .6s ease 2.3s forwards}
+.hero-cta{display:flex;flex-wrap:wrap;align-items:center;gap:18px;opacity:0;animation:hookIn .6s ease 2.5s forwards}
+.hero-cta small{color:var(--muted);font-size:.92rem}
+@keyframes hookIn{to{opacity:1;transform:none}}
+.hero-stage{position:relative;height:620px}
+.hero-stage .phone{top:10px}
+.hero-notif{position:absolute;z-index:3;left:50%;top:92px;width:380px;transform:translate(-50%,-30px);opacity:0;filter:drop-shadow(0 18px 30px rgba(0,0,0,.35));animation:notifIn .7s cubic-bezier(.3,1.4,.5,1) 2.9s forwards}
+@keyframes notifIn{to{opacity:1;transform:translate(-50%,0)}}
+@media (max-width:860px){
+  .hero{padding:44px 0 40px}
+  .hero .wrap{grid-template-columns:1fr}
+  .hero-stage{height:520px;transform:scale(.8);transform-origin:top center;margin-bottom:-100px}
+}
 
-  /* ---------- Pill bar ---------- */
-  .pillbar{
-    display:flex;flex-wrap:wrap;justify-content:center;gap:12px;
-    padding:22px 0 0;
-  }
-  .pill{
-    background:var(--card);border:1px solid var(--card-border);
-    padding:9px 16px;border-radius:999px;font-size:13.5px;color:var(--text-dim);
-    font-weight:600;
-  }
+/* ---------- phone + shared mock UI ---------- */
+.phone{position:absolute;z-index:1;left:50%;width:300px;height:668px;margin-left:-150px;border-radius:46px;background:#1c1f22;padding:10px;box-shadow:0 30px 60px rgba(0,0,0,.45),inset 0 0 0 2px #33373b}
+.screen{position:relative;width:100%;height:100%;border-radius:37px;overflow:hidden;background:#f5f7f6}
+.screen::after{content:"";position:absolute;top:9px;left:50%;width:10px;height:10px;margin-left:-5px;border-radius:50%;background:#0a0a0a;z-index:9}
+.screen > img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.card{position:absolute;z-index:2;background:#fff;color:var(--ink);border-radius:22px;box-shadow:0 18px 40px rgba(0,0,0,.35)}
+.row-card{display:flex;align-items:center;gap:14px;padding:14px 18px;width:360px}
+.row-card b{display:block;font-size:.98rem;line-height:1.25}
+.row-card em{display:block;font-style:normal;font-size:.85rem;color:var(--teal);line-height:1.3}
+.ic{flex:none;width:46px;height:46px;border-radius:50%;background:var(--teal);display:grid;place-items:center}
+.ic svg{width:24px;height:24px;fill:none;stroke:#fff;stroke-width:2.2;stroke-linecap:round;stroke-linejoin:round}
+.ic.red{background:#dc3545}.ic.blue{background:#5078c8}
 
-  /* ---------- Section heading ---------- */
-  .sec-head{max-width:640px;margin:0 auto 56px;text-align:center;}
-  .sec-head h2{font-size:34px;letter-spacing:-0.01em;}
-  .sec-head p{margin-top:14px;font-size:16.5px;}
+/* ---------- chapters (scroll-driven) ---------- */
+.features-intro{padding:40px 0 10px;text-align:center}
+.features-intro h2{font-size:clamp(2rem,4.2vw,3rem);line-height:1.1;margin:0 0 14px;letter-spacing:-.02em}
+.features-intro p{margin:0 auto;max-width:36em;color:#cfe5df}
+.chapter{position:relative;height:260vh}
+.chapter .pin{position:sticky;top:var(--nav-h);height:calc(100vh - var(--nav-h));display:flex;align-items:center}
+.chapter .wrap{display:grid;grid-template-columns:.9fr 1.1fr;gap:48px;align-items:center}
+.copy{max-width:30em}
+.copy .kicker{display:inline-flex;align-items:center;gap:10px;font-weight:500;color:var(--mint);font-size:.98rem;margin-bottom:12px}
+.copy .kicker i{display:inline-grid;place-items:center;width:30px;height:30px;border-radius:50%;background:rgba(52,211,153,.14);font-style:normal;font-weight:700;font-size:.9rem}
+.copy h3{font-size:clamp(1.9rem,3.6vw,2.9rem);line-height:1.1;margin:0 0 16px;letter-spacing:-.02em}
+.copy p{margin:0 0 14px;color:#d3e8e2}
+.copy ul{list-style:none;padding:0;margin:18px 0 0;display:grid;gap:10px}
+.copy li{display:flex;gap:10px;color:#e6f4f0;font-size:.97rem}
+.copy li::before{content:"";flex:none;width:18px;height:18px;margin-top:4px;border-radius:50%;background:var(--mint) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Cpath d='M6 12.5l4 4 8-9' fill='none' stroke='%2310201f' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E") center/12px no-repeat}
+.progress{height:4px;border-radius:4px;background:rgba(255,255,255,.1);margin-top:28px;max-width:240px;overflow:hidden}
+.progress span{display:block;height:100%;width:100%;background:var(--mint);transform-origin:left;transform:scaleX(var(--p,0))}
+.chapter{overflow-x:clip}
+.chapter .wrap>*{min-width:0}
+.stage-box{position:relative;width:100%;height:720px;display:flex;justify-content:center}
+.stage{position:relative;width:440px;height:720px;flex:none;transform-origin:top center}
+.stage .phone{top:36px}
+.fly{will-change:transform,opacity}
+@media (max-width:860px){
+  .chapter{height:300vh}
+  .chapter .wrap{grid-template-columns:1fr;gap:6px;align-content:start}
+  .chapter .pin{align-items:flex-start;padding-top:16px}
+  .copy h3{font-size:1.45rem;margin-bottom:6px}
+  .copy p{font-size:.93rem;margin:0}
+  .copy .kicker{margin-bottom:4px}
+  .copy ul,.copy .progress{display:none}
+  .stage-box{height:auto}
+}
 
-  /* ---------- Feature rows ---------- */
-  .feature-row{
-    display:grid;grid-template-columns:1fr 1fr;gap:64px;align-items:center;
-    padding:52px 0;border-bottom:1px solid rgba(255,255,255,0.06);
-  }
-  .feature-row:last-of-type{border-bottom:none;}
-  .feature-row.reverse .f-text{order:2;}
-  .feature-row.reverse .f-img{order:1;}
-  .f-icon{
-    width:52px;height:52px;border-radius:14px;
-    background:rgba(52,211,153,0.14);border:1px solid rgba(52,211,153,0.28);
-    display:flex;align-items:center;justify-content:center;font-size:24px;margin-bottom:20px;
-  }
-  .f-icon.pro{background:var(--pro-bg);border-color:rgba(129,140,248,0.35);}
-  .f-text h3{font-size:25px;margin-bottom:14px;}
-  .f-text p{font-size:15.5px;}
-  .f-list{list-style:none;padding:0;margin:20px 0 0;}
-  .f-list li{
-    display:flex;gap:10px;align-items:flex-start;font-size:14.5px;
-    color:var(--text-dim);margin-bottom:10px;
-  }
-  .f-list li:before{content:"✓";color:var(--accent);font-weight:800;flex-shrink:0;}
-  .badge-pro{
-    display:inline-block;font-size:11px;font-weight:800;letter-spacing:.04em;
-    color:var(--pro);background:var(--pro-bg);border:1px solid rgba(129,140,248,0.35);
-    padding:4px 10px;border-radius:999px;margin-bottom:14px;text-transform:uppercase;
-  }
-  .f-img{display:flex;justify-content:center;}
-  .f-img img{
-    width:100%;max-width:280px;border-radius:24px;
-    box-shadow:0 24px 60px rgba(0,0,0,0.5), 0 0 0 1px rgba(255,255,255,0.08);
-  }
-  @media (max-width:820px){
-    .feature-row, .feature-row.reverse{grid-template-columns:1fr;gap:30px;}
-    .feature-row.reverse .f-text, .feature-row.reverse .f-img{order:initial;}
-    .f-img{order:-1;}
-  }
+/* scan chapter */
+.cam{position:absolute;inset:0;background:#000}
+.cam .top{position:absolute;top:0;left:0;width:100%}
+.cam .bottom{position:absolute;bottom:0;left:0;width:100%}
+.cam .view{position:absolute;top:71px;bottom:178px;left:0;right:0;overflow:hidden;background:url(assets/features/table.webp) center/cover}
+.cam .view::before{content:"";position:absolute;inset:0;backdrop-filter:blur(2px)}
+.cam .rcpt{position:absolute;left:50%;top:50%;height:88%;transform:translate(-50%,-50%);box-shadow:0 6px 14px rgba(0,0,0,.4)}
+.bracket{position:absolute;width:30px;height:30px;border:5px solid var(--mint)}
+.bracket.tl{border-right:0;border-bottom:0}.bracket.tr{border-left:0;border-bottom:0}.bracket.bl{border-right:0;border-top:0}.bracket.br{border-left:0;border-top:0}
+.scanline{position:absolute;left:62px;right:62px;height:3px;background:#c7ffe6;box-shadow:0 0 18px 6px rgba(52,211,153,.55);opacity:0}
+.flash{position:absolute;inset:0;background:#fff;opacity:0}
+.cam-pill{position:absolute;top:84px;left:50%;transform:translateX(-50%);white-space:nowrap;font-size:.72rem;font-weight:500;color:#fff;background:rgba(40,40,40,.8);padding:5px 12px;border-radius:99px;transition:background .3s}
+.cam-pill.ok{background:#1a6d5a}
+.item-chip{position:absolute;left:30px;width:380px;display:flex;justify-content:space-between;align-items:center;padding:14px 20px;font-weight:500;font-size:.95rem;border-radius:16px}
+.item-chip strong{color:var(--teal)}
+.item-chip.hl{outline:3px solid var(--mint);background:#e6faf3}
+.policy-pill{position:absolute;left:50%;top:292px;transform:translateX(-50%);white-space:nowrap;background:var(--teal);color:#fff;font-size:.85rem;font-weight:500;padding:9px 18px;border-radius:99px;box-shadow:0 10px 24px rgba(0,0,0,.35)}
 
-  /* ---------- How it works ---------- */
-  .steps{display:grid;grid-template-columns:repeat(3,1fr);gap:28px;}
-  .step{
-    background:var(--card);border:1px solid var(--card-border);border-radius:var(--radius);
-    padding:30px 26px;
-  }
-  .step .num{
-    width:38px;height:38px;border-radius:11px;background:var(--accent);color:var(--accent-text);
-    display:flex;align-items:center;justify-content:center;font-weight:800;font-size:16px;margin-bottom:18px;
-  }
-  .step h3{font-size:18px;margin-bottom:10px;}
-  .step p{font-size:14.5px;margin:0;}
-  @media (max-width:760px){.steps{grid-template-columns:1fr;}}
+/* reminders chapter */
+.slider-card{left:20px;top:70px;width:400px;padding:22px 26px}
+.slider-card .head{display:flex;gap:14px;align-items:center}
+.slider-card .head small{display:block;color:#6b7a78;font-size:.82rem}
+.slider-card .val{font-size:2.2rem;font-weight:700;color:var(--teal);text-align:center;margin:12px 0 8px}
+.track{position:relative;height:10px;border-radius:10px;background:#dde8e5;margin:16px 10px 8px}
+.track .fill{position:absolute;left:0;top:0;bottom:0;border-radius:10px;background:var(--mint)}
+.track .knob{position:absolute;top:50%;width:30px;height:30px;margin:-15px 0 0 -15px;border-radius:50%;background:#fff;border:5px solid var(--teal)}
+.ends{display:flex;justify-content:space-between;font-size:.78rem;color:#7c8b89}
+.notif{position:absolute;z-index:3;left:10px;width:420px;filter:drop-shadow(0 14px 26px rgba(0,0,0,.4))}
+.cal-card{left:20px;top:40px;width:400px;padding:22px 22px 16px}
+.cal-card h4{margin:0 0 10px;font-size:1.25rem}
+.cal{display:grid;grid-template-columns:repeat(7,1fr);gap:4px;text-align:center;font-size:.9rem}
+.cal .dow{font-size:.75rem;color:#8a9896;font-weight:500}
+.cal .d{height:42px;display:grid;place-items:center;border-radius:50%;position:relative}
+.cal .d.last{color:var(--alert);font-weight:700;box-shadow:inset 0 0 0 3px var(--alert)}
+.cal .d.ev{font-weight:700}
+.cal .d.ev::before{content:"";position:absolute;inset:0;border-radius:50%;background:var(--teal);transform:scale(var(--ev,0));z-index:0}
+.cal .d.ev span{position:relative;z-index:1;color:var(--c,#10201f)}
 
-  /* ---------- Pricing ---------- */
-  .pricing-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;align-items:stretch;}
-  .plan{
-    background:var(--card);border:1px solid var(--card-border);border-radius:var(--radius);
-    padding:30px 26px;display:flex;flex-direction:column;position:relative;
-  }
-  .plan.highlight{
-    border-color:rgba(52,211,153,0.5);
-    background:linear-gradient(180deg, rgba(52,211,153,0.10), rgba(255,255,255,0.05));
-    transform:translateY(-8px);
-  }
-  .plan-badge{
-    position:absolute;top:-13px;left:50%;transform:translateX(-50%);
-    background:var(--accent);color:var(--accent-text);font-size:11px;font-weight:800;
-    padding:5px 14px;border-radius:999px;letter-spacing:.04em;text-transform:uppercase;
-    white-space:nowrap;
-  }
-  .plan h3{font-size:19px;margin-bottom:4px;}
-  .plan .price{margin:14px 0 4px;}
-  .plan .price b{font-size:34px;color:var(--text);font-weight:800;}
-  .plan .price span{font-size:14px;color:var(--text-mute);}
-  .plan .save{font-size:12px;color:var(--accent);font-weight:700;margin-bottom:18px;}
-  .plan .desc{font-size:13.5px;color:var(--text-mute);margin-bottom:20px;min-height:36px;}
-  .plan ul{list-style:none;padding:0;margin:0 0 24px;flex-grow:1;}
-  .plan li{
-    display:flex;gap:9px;align-items:flex-start;font-size:14px;color:var(--text-dim);
-    margin-bottom:11px;
-  }
-  .plan li:before{content:"✓";color:var(--accent);font-weight:800;flex-shrink:0;}
-  .plan.highlight li:before{color:var(--accent);}
-  @media (max-width:900px){
-    .pricing-grid{grid-template-columns:1fr;max-width:420px;margin:0 auto;}
-    .plan.highlight{transform:none;}
-  }
-  .pricing-note{text-align:center;font-size:12.5px;color:var(--text-mute);margin-top:28px;}
+/* price drop chapter */
+.chart-card{left:10px;top:110px;width:420px;padding:22px 24px 18px}
+.chart-card h4{margin:0;font-size:1.15rem}
+.chart-card small{color:#6b7a78;font-size:.84rem}
+.chart-card svg{display:block;width:100%;height:auto;margin-top:12px}
+.chart-foot{display:flex;justify-content:space-between;font-size:.8rem;color:#6b7a78;margin-top:6px}
+.chart-foot b{color:var(--ink);display:block;font-size:.9rem}
+.drop-badge{position:absolute;right:26px;top:168px;background:#dc3545;color:#fff;font-weight:700;font-size:.95rem;padding:6px 14px;border-radius:99px}
+.opt{left:40px;width:360px}
 
-  /* ---------- FAQ ---------- */
-  .faq{max-width:760px;margin:0 auto;}
-  .faq details{
-    background:var(--card);border:1px solid var(--card-border);border-radius:16px;
-    padding:20px 22px;margin-bottom:12px;
-  }
-  .faq summary{
-    cursor:pointer;font-weight:700;color:var(--text);font-size:15.5px;
-    list-style:none;display:flex;justify-content:space-between;align-items:center;gap:16px;
-  }
-  .faq summary::-webkit-details-marker{display:none;}
-  .faq summary:after{content:"+";font-size:22px;color:var(--accent);font-weight:400;flex-shrink:0;}
-  .faq details[open] summary:after{content:"–";}
-  .faq p{margin:14px 0 0;font-size:14.5px;color:var(--text-dim);}
+/* warranty chapter */
+.cov{width:250px;padding:12px 14px;gap:12px}
+.cov b{font-size:.86rem}.cov em{font-size:.76rem}
+.cov .ic{width:40px;height:40px}.cov .ic svg{width:20px;height:20px}
+.claim-card{left:14px;top:60px;width:412px;padding:22px 20px 12px}
+.claim-card h4{margin:0 0 12px;font-size:1.15rem}
+.step{display:flex;gap:14px;align-items:center;padding:12px 14px;border-radius:16px;background:#f3f6f5;margin-bottom:10px;border:3px solid transparent;transition:background .25s,border-color .25s}
+.step i{flex:none;width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-style:normal;font-weight:700;color:#fff;background:#aab9b7;transition:background .25s}
+.step b{display:block;font-size:.92rem;line-height:1.3}
+.step small{display:block;font-size:.8rem;color:#5d6e6c;line-height:1.3}
+.step.on{background:#e6faf3;border-color:var(--mint)}
+.step.on i{background:var(--teal)}
 
-  /* ---------- Waitlist / CTA ---------- */
-  .cta-card{
-    background:linear-gradient(135deg, rgba(52,211,153,0.14), rgba(99,102,241,0.10));
-    border:1px solid rgba(52,211,153,0.3);border-radius:28px;
-    padding:56px 40px;text-align:center;
-  }
-  .cta-card h2{font-size:30px;margin-bottom:14px;}
-  .cta-card p{max-width:480px;margin:0 auto 30px;font-size:15.5px;}
-  .waitlist-form{display:flex;gap:10px;max-width:420px;margin:0 auto;flex-wrap:wrap;justify-content:center;}
-  .waitlist-form input[type=email]{
-    flex:1;min-width:220px;padding:14px 18px;border-radius:14px;
-    border:1px solid var(--card-border);background:rgba(255,255,255,0.07);
-    color:var(--text);font-size:15px;outline:none;
-  }
-  .waitlist-form input[type=email]::placeholder{color:var(--text-mute);}
-  .waitlist-form input[type=email]:focus{border-color:var(--accent);}
-  .waitlist-msg{margin-top:14px;font-size:13.5px;min-height:18px;}
-  .waitlist-msg.ok{color:var(--accent);}
-  .waitlist-msg.err{color:#f87171;}
+/* wishlist chapter */
+.scrim{position:absolute;inset:0;background:#000;opacity:0}
+.sheet{position:absolute;left:0;width:100%;top:0;will-change:transform}
+.ripple{position:absolute;left:26%;top:44%;width:60px;height:60px;margin:-30px 0 0 -30px;border-radius:50%;border:3px solid #fff;background:rgba(255,255,255,.35);opacity:0}
+.best-card{left:10px;top:0;width:420px;padding:16px 20px;display:flex;gap:16px;align-items:center}
+.best-card small{display:block;color:#6b7a78;font-size:.84rem}
+.best-card strong{font-size:1.8rem;color:#10a06e;line-height:1.1}
+.best-card span{font-weight:500;font-size:.92rem}
 
-  /* ---------- Footer ---------- */
-  footer{border-top:1px solid rgba(255,255,255,0.08);padding:44px 0;}
-  .foot-grid{display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:20px;}
-  .foot-brand{display:flex;align-items:center;gap:10px;color:var(--text);font-weight:800;}
-  .foot-brand img{width:26px;height:26px;border-radius:7px;}
-  .foot-links{display:flex;gap:24px;flex-wrap:wrap;}
-  .foot-links a{font-size:13.5px;color:var(--text-mute);}
-  .foot-links a:hover{color:var(--text-dim);}
-  .foot-copy{font-size:12.5px;color:var(--text-mute);margin-top:26px;text-align:center;}
+/* ---------- how it works ---------- */
+.how{padding:120px 0 90px}
+.how h2,.pricing h2,.faq h2{font-size:clamp(2rem,4vw,2.8rem);line-height:1.1;letter-spacing:-.02em;margin:0 0 40px}
+.steps{display:grid;grid-template-columns:repeat(3,1fr);gap:36px;list-style:none;padding:0;margin:0;counter-reset:s}
+.steps li{counter-increment:s;border-top:2px solid rgba(52,211,153,.35);padding-top:22px}
+.steps li::before{content:counter(s);display:block;font-size:3rem;font-weight:700;color:var(--mint);line-height:1;margin-bottom:12px}
+.steps h3{margin:0 0 8px;font-size:1.25rem}
+.steps p{margin:0;color:#cfe5df}
+@media (max-width:760px){.steps{grid-template-columns:1fr}}
 
-  @media (max-width:860px){
-    .hero-grid{grid-template-columns:1fr;}
-    .hero h1{font-size:34px;}
-    .hero-visual{order:-1;margin-bottom:10px;}
-    section{padding:60px 0;}
-  }
+/* ---------- pricing (receipt paper) ---------- */
+.pricing{position:relative;background:var(--paper);color:var(--ink);padding:110px 0 110px;margin-top:30px}
+.pricing::before,.pricing::after{content:"";position:absolute;left:0;right:0;height:22px;background:linear-gradient(-45deg,var(--paper) 11px,transparent 0),linear-gradient(45deg,var(--paper) 11px,transparent 0);background-size:22px 22px;background-repeat:repeat-x}
+.pricing::before{top:-22px;background-position:left bottom}
+.pricing::after{bottom:-22px;transform:rotate(180deg)}
+.pricing .lede{margin:-24px 0 30px;color:#41524f}
+.billing{display:inline-flex;background:#e7ece9;border-radius:99px;padding:5px;margin-bottom:34px}
+.billing button{font:500 .95rem var(--font);border:0;background:none;padding:10px 20px;border-radius:99px;cursor:pointer;color:#41524f}
+.billing button[aria-pressed="true"]{background:var(--ink);color:#fff}
+.tiers{display:grid;grid-template-columns:repeat(3,1fr);gap:22px;align-items:stretch}
+.tier{background:#fff;border-radius:18px;padding:30px 28px;border:1px solid #e3e7e4;display:flex;flex-direction:column}
+.tier.featured{background:var(--bg);color:#fff;border-color:var(--bg)}
+.tier h3{margin:0;font-size:1.3rem}
+.price{font-size:2.6rem;font-weight:700;line-height:1;margin:16px 0 4px;letter-spacing:-.02em}
+.price small{font-size:1rem;font-weight:500;letter-spacing:0}
+.save{font-size:.88rem;color:var(--teal);min-height:1.4em}
+.tier.featured .save{color:var(--mint)}
+.tier ul{list-style:none;padding:0;margin:20px 0 0;display:grid;gap:10px;font-size:.95rem}
+.tier li{padding-left:26px;position:relative}
+.tier li::before{content:"";position:absolute;left:0;top:6px;width:14px;height:8px;border-left:2.5px solid var(--teal);border-bottom:2.5px solid var(--teal);transform:rotate(-45deg)}
+.tier.featured li::before{border-color:var(--mint)}
+@media (max-width:860px){.tiers{grid-template-columns:1fr}}
+
+/* ---------- faq ---------- */
+.faq{padding:120px 0 60px}
+.faq .wrap{max-width:820px}
+details{border-bottom:1px solid rgba(157,191,184,.25);padding:6px 0}
+summary{cursor:pointer;list-style:none;display:flex;justify-content:space-between;gap:20px;padding:18px 0;font-weight:500;font-size:1.08rem}
+summary::-webkit-details-marker{display:none}
+summary::after{content:"+";font-size:1.6rem;line-height:1;color:var(--mint);transition:transform .2s}
+details[open] summary::after{transform:rotate(45deg)}
+details p{margin:0 0 20px;color:#cfe5df;max-width:40em}
+
+/* ---------- waitlist ---------- */
+.join{padding:90px 0 110px;text-align:center}
+.join img{width:92px;margin:0 auto 20px}
+.join h2{font-size:clamp(2.1rem,4.4vw,3.2rem);line-height:1.08;margin:0 0 14px;letter-spacing:-.02em}
+.join p{color:#cfe5df;margin:0 auto 30px;max-width:30em}
+.join form{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;max-width:520px;margin:0 auto}
+.join input{flex:1 1 260px;font:1rem var(--font);padding:15px 20px;border-radius:99px;border:2px solid rgba(157,191,184,.4);background:rgba(255,255,255,.06);color:#fff}
+.join input::placeholder{color:#8fb0a9}
+.join input:focus{border-color:var(--mint);outline:none}
+.form-msg{min-height:1.6em;margin-top:14px;font-weight:500}
+.form-msg.ok{color:var(--mint)}.form-msg.err{color:#ff9b9b}
+footer{border-top:1px solid rgba(157,191,184,.18);padding:30px 0 40px;color:var(--muted);font-size:.9rem}
+footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
+footer a{color:#d6ebe5}
+.sr-only{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+
+@media (prefers-reduced-motion:reduce){
+  html{scroll-behavior:auto}
+  .hook span,h1,.hero-sub,.hero-cta,.hero-notif{animation:none;opacity:1;transform:none}
+  .hero-notif{transform:translate(-50%,0)}
+  .chapter{height:auto;padding:60px 0}
+  .chapter .pin{position:static;height:auto}
+}
 </style>
 </head>
 <body>
 
-<header>
-  <div class="wrap nav">
-    <a href="#top" class="brand"><img src="assets/logo.png" alt="SnapReturn logo">SnapReturn</a>
-    <nav class="nav-links" id="navLinks">
-      <a href="#features">Features</a>
-      <a href="#how-it-works">How It Works</a>
-      <a href="#pricing">Pricing</a>
-      <a href="#faq">FAQ</a>
-      <a href="privacy.html">Privacy</a>
-    </nav>
-    <div class="nav-cta">
-      <a href="#waitlist" class="btn btn-ghost">Join Waitlist</a>
-      <button class="nav-toggle" id="navToggle" aria-label="Toggle menu">☰</button>
-    </div>
+<header class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><img src="assets/features/app-icon.webp" alt="" width="34" height="34"><span>Snap<b>Return</b></span></a>
+    <ul class="nav-links" id="navLinks">
+      <li><a href="#features">Features</a></li>
+      <li><a href="#how">How it works</a></li>
+      <li><a href="#pricing">Pricing</a></li>
+      <li><a href="#faq">FAQ</a></li>
+      <li><a href="privacy.html">Privacy</a></li>
+    </ul>
+    <a class="btn btn-mint" href="#join">Join the waitlist</a>
+    <button class="menu-btn" id="menuBtn" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
+    </button>
   </div>
 </header>
 
 <main id="top">
-
-  <!-- HERO -->
-  <section class="hero">
-    <div class="wrap hero-grid">
-      <div>
-        <div class="eyebrow">🚀 Launching soon on Google Play</div>
-        <h1>Never miss a <span class="accent">return window</span> — or a <span class="accent">price drop</span> — again.</h1>
-        <p class="lead">Snap a photo of your receipt. SnapReturn reads it, finds every return deadline and warranty automatically, and keeps watching prices after you buy — so you always know when you can still get money back.</p>
-        <div class="hero-ctas">
-          <a href="#waitlist" class="btn btn-primary">Get Early Access</a>
-          <a href="#features" class="btn btn-ghost">See how it works</a>
-        </div>
-        <div class="hero-note">Free to start · Android app · No credit card required</div>
-        <div class="stat-row">
-          <div class="stat"><b>100+</b><span>retailer return policies</span></div>
-          <div class="stat"><b>3</b><span>layers of warranty tracked</span></div>
-          <div class="stat"><b>24/7</b><span>automatic price watching</span></div>
-        </div>
-      </div>
-      <div class="hero-visual">
-        <img src="assets/screenshots/shot2.webp" alt="SnapReturn home screen showing pending returns, total saved, and return window status">
-        <div class="float-card float-1">
-          <div class="ic">📉</div>
-          <div><b>Price Drop Alert!</b><span>Sony WH-1000XM5 now $254.99</span></div>
-        </div>
-        <div class="float-card float-2">
-          <div class="ic">⏰</div>
-          <div><b>8 days left</b><span>Return window closing soon</span></div>
-        </div>
-      </div>
+<section class="hero">
+  <div class="wrap">
+    <div>
+      <p class="hook"><span>You bought it.</span><span>It didn't fit.</span><span>Then the return window closed.</span></p>
+      <h1>Never miss a return window again.</h1>
+      <p class="hero-sub">SnapReturn keeps track of your receipts, return deadlines, price drops and warranties, so you get your money back while you still can.</p>
+      <div class="hero-cta"><a class="btn btn-mint" href="#join">Get early access</a><small>Launching soon on Google Play</small></div>
     </div>
-    <div class="wrap pillbar">
-      <div class="pill">🧾 Receipt Scanning</div>
-      <div class="pill">⏰ Deadline Tracking</div>
-      <div class="pill">🛡️ Warranty Passport</div>
-      <div class="pill">💰 Price Protection</div>
-      <div class="pill">📉 Wishlist Alerts</div>
+    <div class="hero-stage" aria-hidden="true">
+      <div class="phone"><div class="screen"><img src="assets/features/tracking.webp" alt=""></div></div>
+      <img class="hero-notif" src="assets/features/notif-return.webp" alt="">
     </div>
-  </section>
+  </div>
+</section>
 
-  <!-- FEATURES -->
-  <section id="features">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Everything your receipts should have been doing all along</h2>
-        <p>One scan is all it takes. SnapReturn turns a photo into a fully tracked return deadline, warranty record, and price watch — no manual data entry.</p>
-      </div>
+<section id="features" class="features-intro">
+  <div class="wrap">
+    <h2>Everything after checkout, handled</h2>
+    <p>Scroll through the five things SnapReturn does for every purchase.</p>
+  </div>
+</section>
 
-      <div class="feature-row">
-        <div class="f-text">
-          <div class="f-icon">🧾</div>
-          <h3>Snap a receipt, get every deadline for free</h3>
-          <p>Point your camera at any receipt. SnapReturn's AI reads the merchant, items, prices and purchase date, then calculates exactly when each item's return window closes — no typing, no guessing.</p>
-          <ul class="f-list">
-            <li>Works from a photo, a screenshot, or a barcode</li>
-            <li>Automatically splits multi-item receipts into individual deadlines</li>
-            <li>Syncs return dates straight to your phone's calendar</li>
-          </ul>
-        </div>
-        <div class="f-img"><img src="assets/screenshots/shot5.webp" alt="SnapReturn tracking screen showing returnables, warranties, and archive counts"></div>
-      </div>
-
-      <div class="feature-row reverse">
-        <div class="f-text">
-          <div class="f-icon">🏬</div>
-          <h3>Store return policies, looked up instantly</h3>
-          <p>Every retailer has different rules — and they change around the holidays. SnapReturn already knows Target's 90-day window, Best Buy's 15 days, Apple's 14 days, and rules for 100+ other retailers, including extended holiday return periods.</p>
-          <ul class="f-list">
-            <li>Verified, up-to-date return windows for 100+ stores</li>
-            <li>Flags restocking fees and "no returns on opened items" rules</li>
-            <li>Automatically finds new store policies it hasn't seen before</li>
-          </ul>
-        </div>
-        <div class="f-img"><img src="assets/screenshots/shot7.webp" alt="SnapReturn store policies screen showing return windows for Target, Best Buy, and Apple"></div>
-      </div>
-
-      <div class="feature-row">
-        <div class="f-text">
-          <div class="f-icon">🛡️</div>
-          <h3>Warranty Passport: every layer of coverage, in one place</h3>
-          <p>Most purchases are covered more than once — a store return window, a manufacturer warranty, a store protection plan, even your credit card's purchase protection. SnapReturn stacks all of them so you always know which one to use.</p>
-          <ul class="f-list">
-            <li>Tracks manufacturer, store-plan, and credit card coverage together</li>
-            <li>Shows exactly what's active and what's expiring next</li>
-            <li>One tap to see claim steps and what's required</li>
-          </ul>
-        </div>
-        <div class="f-img"><img src="assets/screenshots/shot6.webp" alt="SnapReturn Warranty Passport screen showing stacked coverage layers"></div>
-      </div>
-
-      <div class="feature-row reverse">
-        <div class="f-text">
-          <div class="badge-pro">Pro</div>
-          <div class="f-icon pro">📡</div>
-          <h3>Price Protection Radar</h3>
-          <p>Buying something isn't the end of the story — SnapReturn keeps watching. If the price drops anywhere while you're still inside your return window, it flags exactly how much you're owed, so you can get the difference refunded or simply return and rebuy.</p>
-          <ul class="f-list">
-            <li>Continuously compares your purchase price against current listings</li>
-            <li>Shows the cheaper price and where to find it</li>
-            <li>Only surfaces real, verified drops — no noise</li>
-          </ul>
-        </div>
-        <div class="f-img"><img src="assets/screenshots/shot3.webp" alt="SnapReturn Price Protection Radar showing a price drop found at Best Buy"></div>
-      </div>
-
-      <div class="feature-row">
-        <div class="f-text">
-          <div class="badge-pro">Pro</div>
-          <div class="f-icon pro">⚡</div>
-          <h3>Instant price-drop notifications</h3>
-          <p>The moment a tracked item drops in price, you get a push notification — even if you've already left the store. No need to open the app and check.</p>
-          <ul class="f-list">
-            <li>Real-time alerts the second a drop is detected</li>
-            <li>Tap straight through to the listing and the deal</li>
-            <li>Runs quietly in the background — no daily check-ins needed</li>
-          </ul>
-        </div>
-        <div class="f-img"><img src="assets/screenshots/shot4.webp" alt="Phone lock screen showing a real-time SnapReturn price drop alert notification"></div>
-      </div>
-
-      <div class="feature-row reverse">
-        <div class="f-text">
-          <div class="badge-pro">Pro</div>
-          <div class="f-icon pro">📉</div>
-          <h3>Wishlist price tracking</h3>
-          <p>Haven't bought it yet? Add it to your wishlist and SnapReturn compares live prices across major retailers, so you always buy at the lowest price instead of guessing when to pull the trigger.</p>
-          <ul class="f-list">
-            <li>Live price comparisons across major retailers</li>
-            <li>Alerts when a wishlist item hits a new low</li>
-            <li>See exactly which store has the best price right now</li>
-          </ul>
-        </div>
-        <div class="f-img"><img src="assets/screenshots/shot8.webp" alt="SnapReturn wishlist screen comparing prices for Sony headphones across retailers"></div>
-      </div>
-
+<!-- 1. Scan -->
+<section class="chapter" data-ch="scan" aria-labelledby="ch1">
+  <div class="pin"><div class="wrap">
+    <div class="copy">
+      <div class="kicker"><i>1</i>Receipt scanning</div>
+      <h3 id="ch1">Snap the receipt. SnapReturn does the rest.</h3>
+      <p>Take a photo of any paper receipt. SnapReturn reads the store, the date and every item, then works out each return deadline using return policies from 100+ stores.</p>
+      <ul><li>Items, prices and dates pulled out automatically</li><li>Pick which items you want to track</li><li>Protection plans on the receipt are picked up too</li></ul>
+      <div class="progress"><span></span></div>
     </div>
-  </section>
+    <div class="stage-box"><div class="stage" aria-hidden="true">
+      <div class="phone"><div class="screen">
+        <div class="cam">
+          <img class="top" src="assets/features/camera-top.webp" alt="">
+          <div class="view">
+            <img class="rcpt" src="assets/features/receipt.webp" alt="">
+            <div class="bracket tl"></div><div class="bracket tr"></div><div class="bracket bl"></div><div class="bracket br"></div>
+            <div class="scanline"></div>
+          </div>
+          <div class="cam-pill">Position document in frame</div>
+          <img class="bottom" src="assets/features/camera-bottom.webp" alt="">
+        </div>
+        <img class="after" src="assets/features/scan-select.webp" alt="" style="opacity:0">
+        <div class="flash"></div>
+      </div></div>
+      <div class="card item-chip fly">Samsung 55" QLED TV<strong>$649.99</strong></div>
+      <div class="card item-chip fly">Sony WH-1000XM5<strong>$349.99</strong></div>
+      <div class="card item-chip fly">SanDisk 1TB SSD<strong>$89.99</strong></div>
+      <div class="card item-chip fly">USB-C Cable 6ft<strong>$29.98</strong></div>
+      <div class="policy-pill fly">Best Buy, 15-day return policy</div>
+    </div></div>
+  </div></div>
+</section>
 
-  <!-- HOW IT WORKS -->
-  <section id="how-it-works" style="background:rgba(255,255,255,0.02);">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>How it works</h2>
-        <p>Three steps between "I just bought something" and "I'll never forget about it."</p>
-      </div>
-      <div class="steps">
-        <div class="step">
-          <div class="num">1</div>
-          <h3>Snap a photo</h3>
-          <p>Take a picture of your receipt — paper, emailed, or a screenshot. No manual entry required.</p>
-        </div>
-        <div class="step">
-          <div class="num">2</div>
-          <h3>We find your deadlines</h3>
-          <p>SnapReturn reads the items, looks up the store's real return policy, and calculates every deadline and warranty automatically.</p>
-        </div>
-        <div class="step">
-          <div class="num">3</div>
-          <h3>Get notified in time</h3>
-          <p>A reminder before a window closes. An alert the moment a price drops. You never have to remember on your own.</p>
-        </div>
-      </div>
+<!-- 2. Reminders -->
+<section class="chapter" data-ch="remind" aria-labelledby="ch2">
+  <div class="pin"><div class="wrap">
+    <div class="copy">
+      <div class="kicker"><i>2</i>Return reminders</div>
+      <h3 id="ch2">A heads-up before the window closes.</h3>
+      <p>Choose when you hear about it, anywhere from 3 to 14 days before the return window closes. SnapReturn also puts an event on your calendar the day before your last day to return.</p>
+      <ul><li>Reminder timing you control, from 3 to 14 days out</li><li>Calendar event the day before the deadline</li><li>Last-chance returns front and center on your home screen</li></ul>
+      <div class="progress"><span></span></div>
     </div>
-  </section>
-
-  <!-- PRICING -->
-  <section id="pricing">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Simple pricing, cancel anytime</h2>
-        <p>Start free. Upgrade when you want more items tracked, deeper warranty coverage, or automated price protection.</p>
+    <div class="stage-box"><div class="stage" aria-hidden="true">
+      <div class="phone"><div class="screen"><img src="assets/features/home-last-chance.webp" alt=""></div></div>
+      <div class="card slider-card fly">
+        <div class="head"><div class="ic"><svg viewBox="0 0 24 24"><path d="M6 16V11a6 6 0 0 1 12 0v5l1.5 2h-15zM10 20a2 2 0 0 0 4 0"/></svg></div><div><small>Remind me before it closes</small><b>Sony WH-1000XM5, Best Buy</b></div></div>
+        <div class="val"><span class="days">3</span> days before</div>
+        <div class="track"><div class="fill"></div><div class="knob"></div></div>
+        <div class="ends"><span>3 days</span><span>14 days</span></div>
       </div>
-
-      <div class="pricing-grid">
-        <div class="plan">
-          <h3>Free</h3>
-          <div class="price"><b>$0</b></div>
-          <div class="save">&nbsp;</div>
-          <div class="desc">Try SnapReturn on your next purchase.</div>
-          <ul>
-            <li>AI receipt scanning</li>
-            <li>3 items tracked at a time</li>
-            <li>Return deadline &amp; calendar sync</li>
-            <li>Basic warranty tracking</li>
-          </ul>
-          <a href="#waitlist" class="btn btn-ghost btn-block">Get Early Access</a>
-        </div>
-
-        <div class="plan highlight">
-          <div class="plan-badge">Most Popular</div>
-          <h3>Premium</h3>
-          <div class="price"><b>$4.99</b><span>/mo</span></div>
-          <div class="save">or $39.99/yr — save ~33%</div>
-          <div class="desc">For anyone who shops regularly and wants it all tracked automatically.</div>
-          <ul>
-            <li>Unlimited receipt scans*</li>
-            <li>Track up to 50 active returns at once</li>
-            <li>Instant policies for 100+ retailers</li>
-            <li>Full Warranty Passport (all coverage layers)</li>
-            <li>Smart deadline notifications</li>
-            <li>Ads removed</li>
-          </ul>
-          <a href="#waitlist" class="btn btn-primary btn-block">Get Early Access</a>
-        </div>
-
-        <div class="plan">
-          <h3>Pro</h3>
-          <div class="price"><b>$7.99</b><span>/mo</span></div>
-          <div class="save">or $64.99/yr — save ~33%</div>
-          <div class="desc">Everything in Premium, plus automated price protection.</div>
-          <ul>
-            <li>Everything in Premium</li>
-            <li>Automated price drop alerts</li>
-            <li>Price Protection Radar</li>
-            <li>Wishlist price tracking</li>
-            <li>Priority concierge support</li>
-            <li>All ads removed</li>
-          </ul>
-          <a href="#waitlist" class="btn btn-ghost btn-block">Get Early Access</a>
-        </div>
+      <img class="notif fly" src="assets/features/notif-return.webp" alt="" style="top:360px">
+      <div class="card cal-card fly">
+        <h4>October 2026</h4>
+        <div class="cal" id="cal"></div>
       </div>
-      <p class="pricing-note">*Up to your plan's active-item limit monitored simultaneously. Subscriptions renew automatically and can be cancelled anytime in Google Play.</p>
+      <div class="card row-card fly" style="left:40px;top:520px"><div class="ic"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="15" rx="2"/><path d="M4 10h16M9 3v4M15 3v4"/></svg></div><div><b>Return Sony headphones</b><em>Oct 11. Last day is tomorrow.</em></div></div>
+    </div></div>
+  </div></div>
+</section>
+
+<!-- 3. Price drop -->
+<section class="chapter" data-ch="drop" aria-labelledby="ch3">
+  <div class="pin"><div class="wrap">
+    <div class="copy">
+      <div class="kicker"><i>3</i>Price Drop Protection <span class="pro">Pro</span></div>
+      <h3 id="ch3">Pay less, even after you buy.</h3>
+      <p>For the whole return window, SnapReturn watches the price at the store where you bought it. If it drops, ask the store for a price adjustment, or buy it again at the lower price and return the first one with your original receipt.</p>
+      <ul><li>Checks the store you actually bought from</li><li>Watches for the entire return window</li><li>Tells you exactly how much you can get back</li></ul>
+      <div class="progress"><span></span></div>
     </div>
-  </section>
+    <div class="stage-box"><div class="stage" aria-hidden="true" style="overflow:hidden">
+      <div class="card chart-card fly">
+        <h4>Sony WH-1000XM5</h4><small>Best Buy, where you bought it</small>
+        <svg viewBox="0 0 372 190">
+          <rect x="0" y="0" width="372" height="190" rx="14" fill="#e8f7f2"/>
+          <text x="14" y="26" font-size="13" fill="#1a6d6e" font-family="Poppins,sans-serif" font-weight="500">Return window</text>
+          <text x="14" y="62" font-size="15" fill="#5b6b69" font-family="Poppins,sans-serif" font-weight="700">$349.99</text>
+          <path id="dropPath" d="M14 72 H160 V150 H358" fill="none" stroke="#1a6d6e" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
+          <circle id="dropDot" r="8" fill="#34d399"/>
+          <text id="dropNew" x="176" y="176" font-size="17" fill="#ef4444" font-family="Poppins,sans-serif" font-weight="700" opacity="0">$298.00</text>
+        </svg>
+        <div class="chart-foot"><span><b>Sep 27</b>Purchased</span><span style="text-align:right"><b>Oct 12</b>Return by</span></div>
+        <div class="drop-badge" style="opacity:0">-$51.99</div>
+      </div>
+      <div class="phone fly" style="top:120px"><div class="screen"><img src="assets/features/price-drop-item.webp" alt=""></div></div>
+      <img class="notif fly" src="assets/features/notif-price-drop.webp" alt="" style="top:40px">
+      <div class="card row-card opt fly" style="top:470px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 10h16l-1.5-5h-13zM5 10v10h14V10M10 20v-5h4v5"/></svg></div><div><b>Request a price adjustment</b><em>Best Buy refunds the $51.99</em></div></div>
+      <div class="card row-card opt fly" style="top:568px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 4v6h6M20 20v-6h-6M5 15a7 7 0 0 0 12.5 2M19 9A7 7 0 0 0 6.5 7"/></svg></div><div><b>Or rebuy it and return the original</b><em>Using your original receipt</em></div></div>
+    </div></div>
+  </div></div>
+</section>
 
-  <!-- FAQ -->
-  <section id="faq" style="background:rgba(255,255,255,0.02);">
-    <div class="wrap">
-      <div class="sec-head">
-        <h2>Frequently asked questions</h2>
-      </div>
-      <div class="faq">
-        <details open>
-          <summary>Which stores does SnapReturn support?</summary>
-          <p>SnapReturn already covers return policies for 100+ major retailers, including holiday-extended windows, and automatically looks up a store's policy the first time it sees a receipt from a retailer it hasn't verified yet.</p>
-        </details>
-        <details>
-          <summary>How does price protection actually work?</summary>
-          <p>Once you scan a receipt, SnapReturn keeps comparing the price you paid against current listings for that item. If a genuine, verified drop shows up while you're still within your return window, it surfaces the details — the new price and where it's listed — so you can request a price match or return and rebuy at the lower price.</p>
-        </details>
-        <details>
-          <summary>Is my receipt and purchase data private?</summary>
-          <p>Yes — your receipts and purchase history are yours. See the full <a href="privacy.html">Privacy Policy</a> for exactly what's collected and how it's used.</p>
-        </details>
-        <details>
-          <summary>Do I still need to keep my paper receipt?</summary>
-          <p>SnapReturn keeps a digital copy for you to reference or share, but some stores still require the original paper receipt (or the card used) for an in-person return — worth keeping until the return window closes, just in case.</p>
-        </details>
-        <details>
-          <summary>Can I cancel my subscription anytime?</summary>
-          <p>Yes. Premium and Pro are both managed through Google Play and can be cancelled anytime — you'll keep access until the end of your current billing period.</p>
-        </details>
-        <details>
-          <summary>Is there an iOS version?</summary>
-          <p>SnapReturn is launching on Android first, with an iOS version in development. Join the waitlist below and we'll let you know the moment it's available on your platform.</p>
-        </details>
-      </div>
+<!-- 4. Warranty -->
+<section class="chapter" data-ch="warranty" aria-labelledby="ch4">
+  <div class="pin"><div class="wrap">
+    <div class="copy">
+      <div class="kicker"><i>4</i>Warranty Passport</div>
+      <h3 id="ch4">Every warranty on an item, in one place.</h3>
+      <p>See each layer of coverage: the store's return window, protection plans, the manufacturer's warranty and extended coverage from your credit card. If something breaks, the Passport guides you to where to file a claim first.</p>
+      <ul><li>All coverage layers with their end dates</li><li>Step-by-step guidance for filing a claim</li><li>Know which coverage kicks in when</li></ul>
+      <div class="progress"><span></span></div>
     </div>
-  </section>
-
-  <!-- WAITLIST / FINAL CTA -->
-  <section id="waitlist">
-    <div class="wrap">
-      <div class="cta-card">
-        <h2>Be the first to know when SnapReturn launches</h2>
-        <p>We're finishing up final review on Google Play. Drop your email and we'll notify you the moment SnapReturn is live — no spam, just a launch heads-up.</p>
-        <form class="waitlist-form" id="waitlistForm">
-          <input type="email" id="waitlistEmail" placeholder="you@email.com" required aria-label="Email address">
-          <button type="submit" class="btn btn-primary" id="waitlistBtn">Notify Me</button>
-        </form>
-        <div class="waitlist-msg" id="waitlistMsg"></div>
+    <div class="stage-box"><div class="stage" aria-hidden="true">
+      <div class="phone fly"><div class="screen"><img src="assets/features/warranty-passport.webp" alt=""></div></div>
+      <div class="card row-card cov fly" style="left:0;top:250px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div><div><b>Store return window</b><em>Until Sep 29, 2026</em></div></div>
+      <div class="card row-card cov fly" style="right:0;top:350px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div><div><b>Best Buy protection plan</b><em>Active until Aug 2027</em></div></div>
+      <div class="card row-card cov fly" style="left:0;top:450px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div><div><b>Sony manufacturer warranty</b><em>Active until Aug 2027</em></div></div>
+      <div class="card row-card cov fly" style="right:0;top:550px"><div class="ic blue"><svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2"/><path d="M3 10h18M7 15h3"/></svg></div><div><b>Credit card warranty</b><em>Activates Aug 2027</em></div></div>
+      <div class="card claim-card fly">
+        <h4>If your headphones break</h4>
+        <div class="step"><i>1</i><div><b>Return or exchange at Best Buy</b><small>Fastest fix while the window is open</small></div></div>
+        <div class="step"><i>2</i><div><b>Use your protection plan</b><small>The Best Buy plan covers repairs</small></div></div>
+        <div class="step"><i>3</i><div><b>Sony manufacturer warranty</b><small>Covers defects for 1 year</small></div></div>
+        <div class="step"><i>4</i><div><b>Credit card extended warranty</b><small>An extra year once the others end</small></div></div>
       </div>
-    </div>
-  </section>
+    </div></div>
+  </div></div>
+</section>
 
+<!-- 5. Wishlist -->
+<section class="chapter" data-ch="wish" aria-labelledby="ch5">
+  <div class="pin"><div class="wrap">
+    <div class="copy">
+      <div class="kicker"><i>5</i>Wishlist price tracking <span class="pro">Pro</span></div>
+      <h3 id="ch5">Find the lowest price before you buy.</h3>
+      <p>Add up to 5 things you're thinking about buying. SnapReturn compares prices at top retailers and refreshes them every 24 hours, so you know where it's cheapest.</p>
+      <ul><li>Live prices from top retailers</li><li>Updated automatically every 24 hours</li><li>Jump straight to the best deal</li></ul>
+      <div class="progress"><span></span></div>
+    </div>
+    <div class="stage-box"><div class="stage" aria-hidden="true">
+      <div class="phone"><div class="screen">
+        <img src="assets/features/wishlist-grid.webp" alt="">
+        <div class="scrim"></div>
+        <div class="ripple"></div>
+        <img class="sheet" src="assets/features/wishlist-sheet.webp" alt="" style="height:auto;object-fit:initial;inset:auto;transform:translateY(700px)">
+      </div></div>
+      <div class="card best-card fly">
+        <div class="ic"><svg viewBox="0 0 24 24"><path d="M4 6l6 6 4-4 6 7M20 11v4h-4"/></svg></div>
+        <div><small>Lowest price found, up to $65 less</small><strong>$254.99</strong> <span>at Best Buy</span></div>
+      </div>
+    </div></div>
+  </div></div>
+</section>
+
+<section class="how" id="how">
+  <div class="wrap">
+    <h2>How it works</h2>
+    <ol class="steps">
+      <li><h3>Snap your receipt</h3><p>Photograph a paper receipt. SnapReturn pulls out the store, date, items and prices.</p></li>
+      <li><h3>Pick what to track</h3><p>Choose the items you care about. Return deadlines and warranties are set up for you.</p></li>
+      <li><h3>Get reminded and save</h3><p>Get alerts before deadlines, and with Pro, a heads-up when the price drops.</p></li>
+    </ol>
+  </div>
+</section>
+
+<section class="pricing" id="pricing">
+  <div class="wrap">
+    <h2>Pricing</h2>
+    <p class="lede">Start free. Upgrade when you're tracking more.</p>
+    <div class="billing" role="group" aria-label="Billing period">
+      <button type="button" aria-pressed="false" data-bill="mo">Monthly</button>
+      <button type="button" aria-pressed="true" data-bill="yr">Yearly</button>
+    </div>
+    <div class="tiers">
+      <article class="tier">
+        <h3>Free</h3>
+        <div class="price">$0</div><div class="save">Free forever</div>
+        <ul><li>3 active tracked return</li><li>Receipt scanning</li><li>Return deadlines and calendar sync</li><li>Basic warranty tracking</li></ul>
+      </article>
+      <article class="tier">
+        <h3>Premium</h3>
+        <div class="price" data-mo="$4.99" data-yr="$39.99"><span>$39.99</span> <small data-mo="/month" data-yr="/year">/year</small></div>
+        <div class="save" data-mo="" data-yr="Save 33% vs monthly">Save 33% vs monthly</div>
+        <ul><li>Unlimited receipt scans</li><li>Up to 50 active tracked items</li><li>Return policies for 100+ stores</li><li>Full Warranty Passport</li><li>Custom return reminders</li><li>No ads</li></ul>
+      </article>
+      <article class="tier featured">
+        <h3>Pro</h3>
+        <div class="price" data-mo="$7.99" data-yr="$64.99"><span>$64.99</span> <small data-mo="/month" data-yr="/year">/year</small></div>
+        <div class="save" data-mo="" data-yr="Save 32% vs monthly">Save 32% vs monthly</div>
+        <ul><li>Everything in Premium</li><li>Price Drop Protection</li><li>Wishlist price tracking for up to 5 items</li><li>Priority support</li></ul>
+      </article>
+    </div>
+  </div>
+</section>
+
+<section class="faq" id="faq">
+  <div class="wrap">
+    <h2>Questions</h2>
+    <details><summary>When can I get SnapReturn?</summary><p>SnapReturn is launching soon on Google Play. Join the waitlist and we'll email you the day it's available.</p></details>
+    <details><summary>Which stores does it know return policies for?</summary><p>SnapReturn has return policies for 100+ retailers built in, so your deadlines are calculated from the store's actual policy. You can always edit a date yourself.</p></details>
+    <details><summary>How does Price Drop Protection work?</summary><p>It's a Pro feature. For the whole return window, SnapReturn checks the price at the store where you bought the item. If the price drops, you'll get an alert showing how much you could get back, either through a price adjustment or by rebuying and returning the original with your receipt.</p></details>
+    <details><summary>Can I choose when I'm reminded about returns?</summary><p>Yes. Set reminders anywhere from 3 to 14 days before a return window closes. SnapReturn also adds a calendar event the day before your last day to return.</p></details>
+    <details><summary>What is the Warranty Passport?</summary><p>It lists every layer of coverage on an item, from the store return window to protection plans, manufacturer warranties and credit card coverage, and guides you to the right place to file a claim.</p></details>
+    <details><summary>What happens to my data?</summary><p>Read our <a href="privacy.html">privacy policy</a> for details on what SnapReturn stores and why.</p></details>
+  </div>
+</section>
+
+<section class="join" id="join">
+  <div class="wrap">
+    <img src="assets/features/logo-mark.webp" alt="" width="92" height="87">
+    <h2>Be first in line.</h2>
+    <p>Get an email the day SnapReturn launches on Google Play.</p>
+    <form id="waitlistForm" novalidate>
+      <label class="sr-only" for="email">Email address</label>
+      <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
+      <button class="btn btn-mint" type="submit">Join the waitlist</button>
+    </form>
+    <div class="form-msg" id="formMsg" role="status" aria-live="polite"></div>
+  </div>
+</section>
 </main>
 
 <footer>
-  <div class="wrap">
-    <div class="foot-grid">
-      <a href="#top" class="foot-brand"><img src="assets/logo.png" alt="SnapReturn logo">SnapReturn</a>
-      <div class="foot-links">
-        <a href="#features">Features</a>
-        <a href="#pricing">Pricing</a>
-        <a href="#faq">FAQ</a>
-        <a href="privacy.html">Privacy Policy</a>
-        <a href="mailto:david@snapreturn.app">Support</a>
-      </div>
-    </div>
-    <div class="foot-copy">© 2026 SnapReturn. All rights reserved.</div>
-  </div>
+  <div class="wrap"><span>© 2026 SnapReturn</span><a href="privacy.html">Privacy policy</a></div>
 </footer>
 
 <script>
-  // Mobile nav toggle
-  document.getElementById('navToggle').addEventListener('click', function(){
-    document.getElementById('navLinks').classList.toggle('open');
-  });
-  document.querySelectorAll('#navLinks a').forEach(function(a){
-    a.addEventListener('click', function(){ document.getElementById('navLinks').classList.remove('open'); });
-  });
+(function(){
+  // ---- mobile menu ----
+  var mb=document.getElementById('menuBtn'), nl=document.getElementById('navLinks');
+  mb.addEventListener('click',function(){var o=nl.classList.toggle('open');mb.setAttribute('aria-expanded',o);mb.setAttribute('aria-label',o?'Close menu':'Open menu');});
+  nl.addEventListener('click',function(e){if(e.target.tagName==='A'){nl.classList.remove('open');mb.setAttribute('aria-expanded','false');}});
 
-  // Waitlist form submit
-  var WAITLIST_ENDPOINT = 'https://us-central1-snapreturn-2026.cloudfunctions.net/joinWaitlist';
-  document.getElementById('waitlistForm').addEventListener('submit', function(e){
+  // ---- pricing toggle ----
+  var bill=document.querySelectorAll('.billing button');
+  bill.forEach(function(b){b.addEventListener('click',function(){
+    var k=b.dataset.bill; bill.forEach(function(x){x.setAttribute('aria-pressed',x===b);});
+    document.querySelectorAll('.price[data-mo]').forEach(function(p){p.querySelector('span').textContent=p.dataset[k];var s=p.querySelector('small');s.textContent=s.dataset[k];});
+    document.querySelectorAll('.save[data-mo]').forEach(function(s){s.textContent=s.dataset[k];});
+  });});
+
+  // ---- waitlist ----
+  var form=document.getElementById('waitlistForm'), msg=document.getElementById('formMsg');
+  form.addEventListener('submit',function(e){
     e.preventDefault();
-    var emailInput = document.getElementById('waitlistEmail');
-    var btn = document.getElementById('waitlistBtn');
-    var msg = document.getElementById('waitlistMsg');
-    var email = emailInput.value.trim();
-    msg.textContent = '';
-    msg.className = 'waitlist-msg';
-
-    btn.disabled = true;
-    btn.textContent = 'Joining…';
-
-    fetch(WAITLIST_ENDPOINT, {
-      method: 'POST',
-      headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({email: email, source: 'website'})
-    })
-      .then(function(res){
-        if(!res.ok) throw new Error('bad status');
-        return res.json();
-      })
-      .then(function(){
-        msg.textContent = "You're on the list! We'll email you the moment SnapReturn launches.";
-        msg.className = 'waitlist-msg ok';
-        emailInput.value = '';
-        btn.textContent = 'Notify Me';
-        btn.disabled = false;
-      })
-      .catch(function(){
-        msg.textContent = "Something went wrong — please try again, or email david@snapreturn.app directly.";
-        msg.className = 'waitlist-msg err';
-        btn.textContent = 'Notify Me';
-        btn.disabled = false;
-      });
+    var email=form.email.value.trim();
+    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){msg.className='form-msg err';msg.textContent='Enter a valid email address, like you@example.com.';form.email.focus();return;}
+    var btn=form.querySelector('button'); btn.disabled=true; msg.className='form-msg'; msg.textContent='Joining…';
+    fetch('https://us-central1-snapreturn-2026.cloudfunctions.net/joinWaitlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email,source:'website'})})
+      .then(function(r){if(!r.ok)throw 0;msg.className='form-msg ok';msg.textContent="You're on the list. We'll email you at launch.";form.reset();})
+      .catch(function(){msg.className='form-msg err';msg.textContent="Couldn't join the waitlist. Check your connection and try again.";})
+      .finally(function(){btn.disabled=false;});
   });
-</script>
 
+  // ---- calendar grid ----
+  var cal=document.getElementById('cal'), h='';
+  ['S','M','T','W','T','F','S'].forEach(function(d){h+='<div class="dow">'+d+'</div>';});
+  for(var i=0;i<4;i++)h+='<div></div>';            // Oct 1 2026 is a Thursday
+  for(var d=1;d<=31;d++)h+='<div class="d'+(d===12?' last':'')+(d===11?' ev':'')+'"><span>'+d+'</span></div>';
+  cal.innerHTML=h;
+
+  // ---- scroll-driven chapters ----
+  var reduce=window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  function cl(x){return x<0?0:x>1?1:x;}
+  function seg(p,a,b){return cl((p-a)/(b-a));}
+  function eo(x){return 1-Math.pow(1-x,3);}
+  function eb(x){var s=1.6;x-=1;return x*x*((s+1)*x+s)+1;}
+  function show(el,v,tf){el.style.opacity=v;el.style.transform=tf||'';el.style.visibility=v<=0.01?'hidden':'visible';}
+  function lerp(a,b,t){return a+(b-a)*t;}
+
+  var R={
+    scan:function(p,c){
+      var s=c.stage, b=s.querySelectorAll('.bracket'), v=s.querySelector('.view');
+      var vw=v.clientWidth, vh=v.clientHeight, r=s.querySelector('.rcpt'), rw=r.clientWidth||125, rh=r.clientHeight||350;
+      var k=eo(seg(p,.04,.22)), x0=lerp(18,(vw-rw)/2-8,k), x1=lerp(vw-18,(vw+rw)/2+8,k), y0=lerp(18,(vh-rh)/2-8,k), y1=lerp(vh-18,(vh+rh)/2+8,k);
+      [[x0,y0],[x1-30,y0],[x0,y1-30],[x1-30,y1-30]].forEach(function(q,i){b[i].style.left=q[0]+'px';b[i].style.top=q[1]+'px';});
+      var pill=s.querySelector('.cam-pill'); var ok=p>.2; pill.classList.toggle('ok',ok); pill.textContent=ok?'Receipt detected':'Position document in frame';
+      var q=seg(p,.24,.42), sl=s.querySelector('.scanline'); sl.style.opacity=(q>0&&q<1)?1:0; sl.style.top=lerp(y0,y1,q)+'px'; sl.style.left=x0+'px'; sl.style.right=(vw-x1)+'px';
+      s.querySelector('.flash').style.opacity=cl(1-Math.abs(p-.46)/.04);
+      s.querySelector('.after').style.opacity=p>.46?1:0;
+      var chips=s.querySelectorAll('.item-chip');
+      chips.forEach(function(ch,i){var t=eo(seg(p,.5+i*.06,.62+i*.06));ch.style.top=(40+i*62)+'px';show(ch,cl(t*2),'translateY('+lerp(260,0,t)+'px) scale('+lerp(.5,1,t)+')');ch.classList.toggle('hl',i===1&&p>.84);});
+      var pp=seg(p,.76,.84); show(s.querySelector('.policy-pill'),pp,'translateX(-50%) scale('+(pp?eb(pp):0)+')');
+    },
+    remind:function(p,c){
+      var s=c.stage, sc=s.querySelector('.slider-card');
+      var inA=eb(seg(p,.02,.1)), outA=seg(p,.46,.52);
+      show(sc,cl(inA)*(1-outA),'scale('+(lerp(.6,1,cl(inA))*(1-.1*outA))+')');
+      var v=p<.2?lerp(3,14,seg(p,.1,.2)):lerp(14,4,seg(p,.22,.34)); v=Math.max(3,Math.min(14,v));
+      sc.querySelector('.days').textContent=Math.round(v);
+      var f=(v-3)/11*100; sc.querySelector('.fill').style.width=f+'%'; sc.querySelector('.knob').style.left=f+'%';
+      var n=s.querySelector('.notif'), nt=seg(p,.36,.44);
+      show(n,cl(nt*2)*(1-outA),'translateY('+lerp(260,0,eo(nt))+'px)');
+      var cc=s.querySelector('.cal-card'), ct=seg(p,.52,.6); show(cc,ct,'scale('+(ct?lerp(.85,1,eo(ct)):.85)+')');
+      var ev=seg(p,.64,.7), ed=s.querySelector('.d.ev'); ed.style.setProperty('--ev',ev?eb(ev):0); ed.style.setProperty('--c',ev>.5?'#fff':'#10201f');
+      var rc=s.querySelector('.row-card'), rt=seg(p,.74,.8); show(rc,rt,'scale('+(rt?eb(rt):0)+')');
+    },
+    drop:function(p,c){
+      var s=c.stage, card=s.querySelector('.chart-card');
+      var inA=eb(seg(p,.02,.1)), outA=seg(p,.46,.52);
+      show(card,cl(inA)*(1-outA),'scale('+(lerp(.7,1,cl(inA))-.1*outA)+')');
+      var path=document.getElementById('dropPath'), L=path.getTotalLength(), t=seg(p,.1,.38);
+      path.style.strokeDasharray=L; path.style.strokeDashoffset=L*(1-t);
+      var pt=path.getPointAtLength(L*t), dot=document.getElementById('dropDot'); dot.setAttribute('cx',pt.x); dot.setAttribute('cy',pt.y);
+      var dn=seg(p,.26,.3); document.getElementById('dropNew').setAttribute('opacity',dn);
+      var bd=s.querySelector('.drop-badge'); bd.style.opacity=dn; bd.style.transform='scale('+(dn?eb(dn):0)+')';
+      var ph=s.querySelector('.phone'), pr=eo(seg(p,.5,.6)); show(ph,pr>0?1:0,'translateY('+lerp(640,0,pr)+'px)');
+      var n=s.querySelector('.notif'), nt=seg(p,.6,.68); show(n,cl(nt*2),'translateY('+lerp(-140,0,eo(nt))+'px)');
+      s.querySelectorAll('.opt').forEach(function(o,i){var ot=seg(p,.72+i*.08,.78+i*.08);show(o,ot,'scale('+(ot?eb(ot):0)+')');});
+    },
+    warranty:function(p,c){
+      var s=c.stage, ph=s.querySelector('.phone'), pr=eo(seg(p,0,.08)), out=seg(p,.46,.52);
+      show(ph,pr>0?1:0,'translateY('+lerp(500,0,pr)+'px)');
+      s.querySelectorAll('.cov').forEach(function(cv,i){var side=i%2?1:-1, t=eo(seg(p,.1+i*.07,.18+i*.07));show(cv,cl(t*2)*(1-out),'translateX('+(side*lerp(420,0,t)+side*out*420)+'px)');});
+      var cc=s.querySelector('.claim-card'), ct=seg(p,.52,.6); show(cc,ct,'scale('+(ct?lerp(.85,1,eo(ct)):.85)+')');
+      var st=s.querySelectorAll('.step'), cur=Math.floor(cl((p-.6)/.34)*3.999);
+      st.forEach(function(e,i){var vis=seg(p,.54+i*.03,.58+i*.03);e.style.opacity=vis;e.classList.toggle('on',p>.6&&i===cur);});
+    },
+    wish:function(p,c){
+      var s=c.stage, scr=s.querySelector('.screen'), H=scr.clientHeight||648;
+      var rp=seg(p,.1,.2), rip=s.querySelector('.ripple'); rip.style.opacity=rp>0&&rp<1?1-rp:0; rip.style.transform='scale('+lerp(.4,1.6,rp)+')';
+      var sh=seg(p,.18,.3); s.querySelector('.scrim').style.opacity=.32*sh;
+      var sheet=s.querySelector('.sheet'), top=lerp(H+20,.33*H,eo(sh))-eo(seg(p,.4,.66))*(.33*H+ (sheet.clientHeight-H) +10);
+      sheet.style.transform='translateY('+top+'px)';
+      var bc=s.querySelector('.best-card'), bt=seg(p,.72,.8); show(bc,bt,'scale('+(bt?eb(bt):0)+')');
+    }
+  };
+
+  var chapters=[].slice.call(document.querySelectorAll('.chapter')).map(function(el){
+    return {el:el, stage:el.querySelector('.stage'), box:el.querySelector('.stage-box'), bar:el.querySelector('.progress span'), fn:R[el.dataset.ch], last:-1};
+  });
+  function fit(){
+    var mobile=window.innerWidth<=860;
+    chapters.forEach(function(c){
+      var availH=mobile?(window.innerHeight-68-c.el.querySelector('.copy').offsetHeight-40):(window.innerHeight-68-40);
+      var availW=Math.min(c.box.clientWidth||440,window.innerWidth-20);
+      var k=Math.min(1,availH/720,availW/440); k=Math.max(k,.45);
+      c.stage.style.transform='scale('+k+')'; c.box.style.height=(720*k)+'px';
+    });
+  }
+  function frame(){
+    chapters.forEach(function(c){
+      var r=c.el.getBoundingClientRect(), span=c.el.offsetHeight-window.innerHeight+68;
+      var p=reduce?1:cl(-r.top/Math.max(1,span));
+      if(r.bottom<-200||r.top>window.innerHeight+200){if(c.last!==-1&&!reduce)return;}
+      if(Math.abs(p-c.last)<0.0005)return; c.last=p;
+      c.fn(p,c); if(c.bar)c.bar.style.setProperty('--p',p);
+    });
+  }
+  var ticking=false;
+  window.addEventListener('scroll',function(){if(!ticking){ticking=true;requestAnimationFrame(function(){frame();ticking=false;});}},{passive:true});
+  window.addEventListener('resize',function(){fit();chapters.forEach(function(c){c.last=-1;});frame();});
+  window.addEventListener('load',function(){fit();chapters.forEach(function(c){c.last=-1;});frame();});
+  fit(); frame();
+})();
+</script>
 </body>
 </html>
