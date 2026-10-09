@@ -4393,3 +4393,272 @@ exports.joinWaitlist = onRequest({cors: true}, async (req, res) => {
     res.status(500).json({error: "Something went wrong. Please try again."});
   }
 });
+
+// ---------------------------------------------------------------------------
+// Referral program (phase 1): a user shares a personal code/link; when a
+// friend installs the app via that link, the referrer earns 1 free month of
+// Pro (or extends whatever Pro access they already have) once the install
+// has "aged" past REFERRAL_CREDIT_DELAY_HOURS, up to REFERRAL_MAX_MONTHS
+// lifetime. See claude/referral-program-design.md in the SnapReturn project
+// for the full design and why this credits via SnapReturn's own
+// Firestore-tracked grant rather than touching Google Play billing
+// directly (which would need a separate Play Developer API integration).
+// ---------------------------------------------------------------------------
+
+const REFERRAL_GRANT_DAYS = 30;
+const REFERRAL_MAX_MONTHS = 3;
+const REFERRAL_CREDIT_DELAY_HOURS = 48;
+const REFERRAL_CODE_ALPHABET = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"; // no 0/O/1/I
+const REFERRAL_CODE_LENGTH = 6;
+
+/**
+ * Generates a random referral code candidate, e.g. "K7QX3M".
+ * @return {string}
+ */
+function generateReferralCodeCandidate() {
+  let code = "";
+  for (let i = 0; i < REFERRAL_CODE_LENGTH; i++) {
+    const idx = Math.floor(Math.random() * REFERRAL_CODE_ALPHABET.length);
+    code += REFERRAL_CODE_ALPHABET[idx];
+  }
+  return code;
+}
+
+/**
+ * Returns the signed-in user's referral code, generating and reserving one
+ * (via a transaction on referralCodes/{code} to guarantee uniqueness) the
+ * first time this is called for that user. Idempotent on repeat calls.
+ */
+exports.ensureReferralCode = onCall({
+  cors: true,
+  maxInstances: 10,
+  timeoutSeconds: 30,
+}, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError(
+        "unauthenticated",
+        "The function must be called while authenticated.",
+    );
+  }
+
+  const uid = request.auth.uid;
+  const db = admin.firestore();
+  const userRef = db.collection("users").doc(uid);
+
+  const existing = await userRef.get();
+  const existingCode = existing.exists ? existing.data().referralCode : null;
+  if (existingCode) {
+    return {code: existingCode};
+  }
+
+  // Try a handful of random candidates; collisions are extremely unlikely
+  // at this code length/alphabet size, so this is just a safety net.
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateReferralCodeCandidate();
+    const codeRef = db.collection("referralCodes").doc(candidate);
+
+    try {
+      await db.runTransaction(async (tx) => {
+        const codeSnap = await tx.get(codeRef);
+        if (codeSnap.exists) {
+          throw new Error("CODE_TAKEN");
+        }
+        tx.set(codeRef, {
+          ownerUid: uid,
+          createdAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+        tx.set(userRef, {referralCode: candidate}, {merge: true});
+      });
+      return {code: candidate};
+    } catch (error) {
+      if (error.message === "CODE_TAKEN") {
+        continue;
+      }
+      throw error;
+    }
+  }
+
+  throw new HttpsError(
+      "internal",
+      "Could not generate a unique referral code. Please try again.",
+  );
+});
+
+/**
+ * Redeems a referral code for the signed-in (newly-installed) user: records
+ * a pending referral for the code's owner to be credited later by
+ * [creditPendingReferralsHourly], once the delay window and abuse checks
+ * pass. Returns {redeemed: false, reason} instead of throwing on any
+ * condition that shouldn't block the redeeming user's app experience --
+ * self-referral, an unknown code, a code already redeemed on this account,
+ * a duplicate install, or an account that isn't brand new -- since none of
+ * these are the redeeming user's fault to fix.
+ */
+exports.redeemReferralCode = onCall({
+  cors: true,
+  maxInstances: 10,
+  timeoutSeconds: 30,
+}, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError(
+        "unauthenticated",
+        "The function must be called while authenticated.",
+    );
+  }
+
+  const uid = request.auth.uid;
+  const rawCode = request.data && request.data.code;
+  const installationId = request.data && request.data.installationId;
+
+  if (typeof rawCode !== "string" || !rawCode.trim()) {
+    return {redeemed: false, reason: "missing_code"};
+  }
+  if (typeof installationId !== "string" || !installationId.trim()) {
+    return {redeemed: false, reason: "missing_installation_id"};
+  }
+
+  const code = rawCode.trim().toUpperCase();
+  const db = admin.firestore();
+
+  const userRef = db.collection("users").doc(uid);
+  const userSnap = await userRef.get();
+  if (userSnap.exists && userSnap.data().referredByCode) {
+    // Already redeemed a code on this account -- one-time only.
+    return {redeemed: false, reason: "already_redeemed"};
+  }
+
+  const codeRef = db.collection("referralCodes").doc(code);
+  const codeSnap = await codeRef.get();
+  if (!codeSnap.exists) {
+    return {redeemed: false, reason: "unknown_code"};
+  }
+
+  const referrerUid = codeSnap.data().ownerUid;
+  if (referrerUid === uid) {
+    return {redeemed: false, reason: "self_referral"};
+  }
+
+  // One credited-toward-referral install per device: dedup on the Firebase
+  // Installation ID reported by the client (stable per app install, not
+  // tied to the user's real identity).
+  const dupSnap = await db.collection("referrals")
+      .where("installationId", "==", installationId)
+      .limit(1)
+      .get();
+  if (!dupSnap.empty) {
+    return {redeemed: false, reason: "duplicate_install"};
+  }
+
+  // Require this to be a genuinely new account -- created within the last
+  // hour -- so a referral code can't be applied to a long-lived account.
+  try {
+    const authUser = await admin.auth().getUser(uid);
+    const createdAtMs = new Date(authUser.metadata.creationTime).getTime();
+    if (Date.now() - createdAtMs > 60 * 60 * 1000) {
+      return {redeemed: false, reason: "account_not_new"};
+    }
+  } catch (error) {
+    console.error(
+        `Could not look up account creation time for ${uid}:`, error,
+    );
+    return {redeemed: false, reason: "lookup_failed"};
+  }
+
+  const referralRef = db.collection("referrals").doc();
+  await referralRef.set({
+    referrerUid,
+    referredUid: uid,
+    code,
+    installationId,
+    installTimestamp: admin.firestore.FieldValue.serverTimestamp(),
+    status: "pending",
+  });
+  await userRef.set({referredByCode: code}, {merge: true});
+
+  return {redeemed: true};
+});
+
+/**
+ * Sweeps referrals/{id} docs with status "pending" whose install has aged
+ * past REFERRAL_CREDIT_DELAY_HOURS and credits the referrer: 30 days of Pro
+ * access, stacked onto any Pro access (real or previously granted) they
+ * already have, up to REFERRAL_MAX_MONTHS lifetime total. Only bumps the
+ * referrer's visible subscriptionTier when they're currently on FREE --
+ * an already-subscribed referrer's visible tier already reflects their own
+ * access, and the client falls back to this grant automatically (via
+ * referralGrantExpiresAt) once that access lapses.
+ */
+exports.creditPendingReferralsHourly = onSchedule({
+  schedule: "every 60 minutes",
+}, async () => {
+  const db = admin.firestore();
+  const cutoff = Date.now() - REFERRAL_CREDIT_DELAY_HOURS * 60 * 60 * 1000;
+
+  const pendingSnap = await db.collection("referrals")
+      .where("status", "==", "pending")
+      .get();
+
+  let credited = 0;
+  let capped = 0;
+  let skippedTooRecent = 0;
+
+  for (const doc of pendingSnap.docs) {
+    const referral = doc.data();
+    const installMs = referral.installTimestamp ?
+      referral.installTimestamp.toMillis() :
+      null;
+
+    if (installMs === null || installMs > cutoff) {
+      skippedTooRecent++;
+      continue;
+    }
+
+    const referrerRef = db.collection("users").doc(referral.referrerUid);
+
+    try {
+      await db.runTransaction(async (tx) => {
+        const referrerSnap = await tx.get(referrerRef);
+        const referrerData = referrerSnap.exists ? referrerSnap.data() : {};
+        const monthsCredited = referrerData.referralMonthsCredited || 0;
+
+        if (monthsCredited >= REFERRAL_MAX_MONTHS) {
+          tx.update(doc.ref, {status: "capped"});
+          capped++;
+          return;
+        }
+
+        const now = Date.now();
+        const grantDurationMs = REFERRAL_GRANT_DAYS * 24 * 60 * 60 * 1000;
+        const currentGrantExpiresAt = referrerData.referralGrantExpiresAt || 0;
+        // Stack the new 30 days onto whatever's left of an existing grant
+        // (or start from now if there's none / it's already expired).
+        const newGrantExpiresAt =
+          Math.max(now, currentGrantExpiresAt) + grantDurationMs;
+
+        const updates = {
+          referralGrantExpiresAt: newGrantExpiresAt,
+          referralMonthsCredited: monthsCredited + 1,
+        };
+
+        if ((referrerData.subscriptionTier || "FREE") === "FREE") {
+          updates.subscriptionTier = "PRO";
+          updates.subscriptionExpiration = newGrantExpiresAt;
+        }
+
+        tx.set(referrerRef, updates, {merge: true});
+        tx.update(doc.ref, {
+          status: "credited",
+          creditedAt: admin.firestore.FieldValue.serverTimestamp(),
+        });
+      });
+      credited++;
+    } catch (error) {
+      console.error(`Failed to credit referral ${doc.id}:`, error);
+    }
+  }
+
+  console.log(
+      `creditPendingReferralsHourly: credited=${credited} capped=${capped} ` +
+      `skippedTooRecent=${skippedTooRecent}`,
+  );
+});
