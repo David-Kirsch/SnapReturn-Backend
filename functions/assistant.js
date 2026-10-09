@@ -153,6 +153,9 @@ function createAssistantChat({slugify, readMerchantPolicyOverride}) {
         return {messages: await loadHistory(userId, HISTORY_MESSAGE_COUNT)};
       case "rate":
         return rateMessage(userId, data.messageId, data.rating);
+      case "report":
+        return reportMessage(userId, data.messageId, data.reason,
+            data.details);
       case "clear":
         await clearHistory(userId);
         return {cleared: true};
@@ -782,8 +785,54 @@ async function loadHistory(userId, count) {
       text: message.text || "",
       createdAt: message.createdAt || 0,
       rating: message.rating || null,
+      reported: message.reported === true,
     };
   });
+}
+
+const REPORT_REASONS = ["offensive", "harmful", "incorrect", "other"];
+const MAX_REPORT_DETAILS = 500;
+
+/**
+ * Records a user report about an assistant reply and queues it for review.
+ * @param {string} userId - The reporting user.
+ * @param {string} messageId - The reported assistant message.
+ * @param {string} reason - One of REPORT_REASONS.
+ * @param {string} details - Optional free-text explanation.
+ * @return {Promise<Object>} The reported message id.
+ */
+async function reportMessage(userId, messageId, reason, details) {
+  if (typeof messageId !== "string" || !messageId ||
+      !REPORT_REASONS.includes(reason)) {
+    throw new HttpsError("invalid-argument", "Invalid report");
+  }
+  const note = typeof details === "string" ?
+    details.trim().slice(0, MAX_REPORT_DETAILS) : "";
+  const messages = admin.firestore()
+      .collection("users").doc(userId).collection("assistantMessages");
+  const ref = messages.doc(messageId);
+  const snap = await ref.get();
+  if (!snap.exists || snap.data().role !== "assistant") {
+    throw new HttpsError("not-found", "Message not found");
+  }
+  const answer = snap.data();
+  await ref.update({reported: true, reportReason: reason});
+
+  const previous = await messages
+      .where("createdAt", "<", answer.createdAt)
+      .orderBy("createdAt", "desc")
+      .limit(1)
+      .get();
+  await addReviewItem({
+    type: "report",
+    userId,
+    messageId,
+    reason,
+    details: note || null,
+    question: previous.empty ? null : previous.docs[0].data().text,
+    answer: answer.text,
+  });
+  return {messageId, reported: true};
 }
 
 /**
