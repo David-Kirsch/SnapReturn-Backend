@@ -4017,8 +4017,8 @@ function escapeTelegramHtml(text) {
  * @return {string}
  */
 function tierLabelFor(tier) {
-  if (tier === "PRO") return "👑 PRO";
-  if (tier === "PREMIUM") return "⭐ PREMIUM";
+  // Retired Premium subscribers are treated as Pro.
+  if (tier === "PRO" || tier === "PREMIUM") return "👑 PRO";
   return "🆓 FREE";
 }
 

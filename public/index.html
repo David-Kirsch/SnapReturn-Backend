@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>SnapReturn: never miss a return window again</title>
-<meta name="description" content="SnapReturn tracks your receipts, return deadlines, price drops and warranties so you always get your money back in time. Launching soon on Google Play.">
+<meta name="description" content="SnapReturn tracks your receipts, return deadlines, price drops and warranties so you always get your money back in time. Free on Google Play for Android.">
 <meta name="theme-color" content="#0f2b2e">
 <link rel="icon" type="image/png" href="assets/features/logo-mark.webp">
 <link rel="apple-touch-icon" href="assets/features/logo-mark.webp">
@@ -237,17 +237,11 @@ summary::after{content:"+";font-size:1.6rem;line-height:1;color:var(--mint);tran
 details[open] summary::after{transform:rotate(45deg)}
 details p{margin:0 0 20px;color:#cfe5df;max-width:40em}
 
-/* ---------- waitlist ---------- */
+/* ---------- download ---------- */
 .join{padding:90px 0 110px;text-align:center}
 .join img{width:92px;margin:0 auto 20px}
 .join h2{font-size:clamp(2.1rem,4.4vw,3.2rem);line-height:1.08;margin:0 0 14px;letter-spacing:-.02em}
 .join p{color:#cfe5df;margin:0 auto 30px;max-width:30em}
-.join form{display:flex;gap:10px;justify-content:center;flex-wrap:wrap;max-width:520px;margin:0 auto}
-.join input{flex:1 1 260px;font:1rem var(--font);padding:15px 20px;border-radius:99px;border:2px solid rgba(157,191,184,.4);background:rgba(255,255,255,.06);color:#fff}
-.join input::placeholder{color:#8fb0a9}
-.join input:focus{border-color:var(--mint);outline:none}
-.form-msg{min-height:1.6em;margin-top:14px;font-weight:500}
-.form-msg.ok{color:var(--mint)}.form-msg.err{color:#ff9b9b}
 footer{border-top:1px solid rgba(157,191,184,.18);padding:30px 0 40px;color:var(--muted);font-size:.9rem}
 footer .wrap{display:flex;justify-content:space-between;flex-wrap:wrap;gap:12px}
 footer a{color:#d6ebe5}
@@ -274,7 +268,7 @@ footer a{color:#d6ebe5}
       <li><a href="#faq">FAQ</a></li>
       <li><a href="privacy.html">Privacy</a></li>
     </ul>
-    <a class="btn btn-mint" href="#join">Join the waitlist</a>
+    <a class="btn btn-mint" href="https://play.google.com/store/apps/details?id=com.davidkirsch.snapreturn&amp;referrer=utm_source%3Dsnapreturn.app" target="_blank" rel="noopener">Get the app</a>
     <button class="menu-btn" id="menuBtn" aria-label="Open menu" aria-expanded="false" aria-controls="navLinks">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M4 7h16M4 12h16M4 17h16"/></svg>
     </button>
@@ -288,7 +282,7 @@ footer a{color:#d6ebe5}
       <p class="hook"><span>You bought it.</span><span>It didn't fit.</span><span>Then the return window closed.</span></p>
       <h1>Never miss a return window again.</h1>
       <p class="hero-sub">SnapReturn keeps track of your receipts, return deadlines, price drops and warranties, so you get your money back while you still can.</p>
-      <div class="hero-cta"><a class="btn btn-mint" href="#join">Get early access</a><small>Launching soon on Google Play</small></div>
+      <div class="hero-cta"><a class="btn btn-mint" href="https://play.google.com/store/apps/details?id=com.davidkirsch.snapreturn&amp;referrer=utm_source%3Dsnapreturn.app" target="_blank" rel="noopener">Download on Google Play</a><small>Free for Android</small></div>
     </div>
     <div class="hero-stage" aria-hidden="true">
       <div class="phone"><div class="screen"><img src="assets/features/tracking.webp" alt=""></div></div>
@@ -488,7 +482,7 @@ footer a{color:#d6ebe5}
 <section class="faq" id="faq">
   <div class="wrap">
     <h2>Questions</h2>
-    <details><summary>When can I get SnapReturn?</summary><p>SnapReturn is launching soon on Google Play. Join the waitlist and we'll email you the day it's available.</p></details>
+    <details><summary>Where can I get SnapReturn?</summary><p>SnapReturn is available now on <a href="https://play.google.com/store/apps/details?id=com.davidkirsch.snapreturn&amp;referrer=utm_source%3Dsnapreturn.app" target="_blank" rel="noopener">Google Play</a> for Android phones. It's free to start, and you can upgrade to Pro anytime in the app.</p></details>
     <details><summary>Which stores does it know return policies for?</summary><p>SnapReturn has return policies for 100+ retailers built in, so your deadlines are calculated from the store's actual policy. You can always edit a date yourself.</p></details>
     <details><summary>How does Price Drop Protection work?</summary><p>It's a Pro feature. For the whole return window, SnapReturn checks the price at the store where you bought the item. If the price drops, you'll get an alert showing how much you could get back, either through a price adjustment or by rebuying and returning the original with your receipt.</p></details>
     <details><summary>Can I choose when I'm reminded about returns?</summary><p>Yes. Set reminders anywhere from 3 to 14 days before a return window closes. SnapReturn also adds a calendar event the day before your last day to return.</p></details>
@@ -500,14 +494,9 @@ footer a{color:#d6ebe5}
 <section class="join" id="join">
   <div class="wrap">
     <img src="assets/features/logo-mark.webp" alt="" width="92" height="87">
-    <h2>Be first in line.</h2>
-    <p>Get an email the day SnapReturn launches on Google Play.</p>
-    <form id="waitlistForm" novalidate>
-      <label class="sr-only" for="email">Email address</label>
-      <input id="email" name="email" type="email" autocomplete="email" placeholder="you@example.com" required>
-      <button class="btn btn-mint" type="submit">Join the waitlist</button>
-    </form>
-    <div class="form-msg" id="formMsg" role="status" aria-live="polite"></div>
+    <h2>Never miss a return window again.</h2>
+    <p>SnapReturn is free on Google Play. Upgrade to Pro anytime for price drop alerts.</p>
+    <a class="btn btn-mint" href="https://play.google.com/store/apps/details?id=com.davidkirsch.snapreturn&amp;referrer=utm_source%3Dsnapreturn.app" target="_blank" rel="noopener">Download on Google Play</a>
   </div>
 </section>
 </main>
@@ -530,19 +519,6 @@ footer a{color:#d6ebe5}
     document.querySelectorAll('.price[data-mo]').forEach(function(p){p.querySelector('span').textContent=p.dataset[k];var s=p.querySelector('small');s.textContent=s.dataset[k];});
     document.querySelectorAll('.save[data-mo]').forEach(function(s){s.textContent=s.dataset[k];});
   });});
-
-  // ---- waitlist ----
-  var form=document.getElementById('waitlistForm'), msg=document.getElementById('formMsg');
-  form.addEventListener('submit',function(e){
-    e.preventDefault();
-    var email=form.email.value.trim();
-    if(!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)){msg.className='form-msg err';msg.textContent='Enter a valid email address, like you@example.com.';form.email.focus();return;}
-    var btn=form.querySelector('button'); btn.disabled=true; msg.className='form-msg'; msg.textContent='Joining…';
-    fetch('https://us-central1-snapreturn-2026.cloudfunctions.net/joinWaitlist',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({email:email,source:'website'})})
-      .then(function(r){if(!r.ok)throw 0;msg.className='form-msg ok';msg.textContent="You're on the list. We'll email you at launch.";form.reset();})
-      .catch(function(){msg.className='form-msg err';msg.textContent="Couldn't join the waitlist. Check your connection and try again.";})
-      .finally(function(){btn.disabled=false;});
-  });
 
   // ---- calendar grid ----
   var cal=document.getElementById('cal'), h='';

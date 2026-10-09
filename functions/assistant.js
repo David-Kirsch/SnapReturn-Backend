@@ -321,7 +321,7 @@ function finishReasonOf(response) {
 
 /**
  * Builds the system instructions for one request.
- * @param {string} tier - FREE, PREMIUM or PRO.
+ * @param {string} tier - FREE or PRO.
  * @param {string} countryIso - The user's country code.
  * @return {string} System prompt.
  */
@@ -724,7 +724,7 @@ function tokenize(text) {
 /**
  * Counts one question against today's limit, in a transaction.
  * @param {string} userId - Firebase uid.
- * @param {string} tier - FREE, PREMIUM or PRO.
+ * @param {string} tier - FREE or PRO.
  * @return {Promise<Object>} The counter ref, new count and the limit.
  */
 async function reserveDailyQuestion(userId, tier) {
@@ -859,7 +859,7 @@ async function addReviewItem(entry) {
 /**
  * Maps a stored subscriptionTier to a DAILY_LIMITS key.
  * @param {*} value - Raw subscriptionTier.
- * @return {string} FREE, PREMIUM or PRO.
+ * @return {string} FREE or PRO.
  */
 function normalizeTier(value) {
   const tier = String(value || "FREE").toUpperCase();
