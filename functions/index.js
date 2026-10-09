@@ -4662,3 +4662,12 @@ exports.creditPendingReferralsHourly = onSchedule({
       `skippedTooRecent=${skippedTooRecent}`,
   );
 });
+
+/* ------------------------------------------------------------------ *
+ * SnapReturn Assistant (in-app AI chat). See assistant.js.
+ * ------------------------------------------------------------------ */
+
+exports.assistantChat = require("./assistant").createAssistantChat({
+  slugify,
+  readMerchantPolicyOverride,
+});
