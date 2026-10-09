@@ -73,6 +73,22 @@ const ARTICLES = [
       "original with your receipt, if the store's policy allows it.",
   },
   {
+    id: "app-price-drop-wrong-item",
+    title: "Price Drop Protection is tracking the wrong item",
+    keywords: ["wrong", "item", "incorrect", "match", "rematch", "re-match",
+      "correct", "fix", "price", "drop", "tracking", "product", "deal"],
+    content:
+      "If Price Drop Protection is comparing against the wrong product " +
+      "(the price, image or deal doesn't match what you bought), you can " +
+      "fix it yourself. Open the item from the Tracking tab to see its " +
+      "Item Details. Under the item card, tap \"Not right item? Correct & " +
+      "re-match\". Edit the item title so it matches what you bought, tap " +
+      "Search Products, then select the correct item. SnapReturn then " +
+      "tracks the price of that product. This button is a Pro feature and " +
+      "can be used once per item. There's no need to delete the item or " +
+      "re-scan the receipt.",
+  },
+  {
     id: "app-warranty-passport",
     title: "Warranty Passport",
     keywords: ["warranty", "passport", "coverage", "protection", "plan",

@@ -33,7 +33,7 @@ const {ARTICLES: SEED_ARTICLES} = require("./assistant_knowledge_seed");
 const DAILY_LIMITS = {FREE: 5, PRO: 60};
 // Bump when assistant_knowledge_seed.js changes so the starter articles are
 // re-applied on the next request (only the seeded doc IDs are overwritten).
-const KNOWLEDGE_SEED_VERSION = 2;
+const KNOWLEDGE_SEED_VERSION = 3;
 
 const MAX_QUESTION_LENGTH = 1000;
 // How many earlier messages are sent to the model as conversation context.
@@ -350,6 +350,12 @@ function buildSystemPrompt(tier, countryIso) {
     "  stores) and notifies the user if it drops, with how much they could",
     "  get back. They can ask that store for a price adjustment, or rebuy at",
     "  the lower price and return the original with the receipt.",
+    "  If it is matched to the wrong product (wrong price or deal shown),",
+    "  the user fixes it themselves: open the item from Tracking to its",
+    "  Item Details screen, tap \"Not right item? Correct & re-match\" under",
+    "  the item card, edit the item title, then Search Products and pick",
+    "  the right one. That button is Pro only and can be used once per item.",
+    "  Do not tell them to delete and re-scan for this.",
     "- Warranty Passport: every layer of coverage on an item (store return",
     "  window, store protection plan, manufacturer warranty, credit card",
     "  coverage) with end dates, and guidance on where to file a claim.",
