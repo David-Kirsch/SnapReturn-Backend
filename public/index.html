@@ -194,6 +194,37 @@ h1{margin:0;font-size:clamp(2.6rem,6vw,4.6rem);line-height:1.02;letter-spacing:-
 .best-card strong{font-size:1.8rem;color:#10a06e;line-height:1.1}
 .best-card span{font-weight:500;font-size:.92rem}
 
+
+/* assistant chapter */
+.chat{position:absolute;inset:0;background:#f8fafc;font-family:var(--font);color:#64748b}
+.chat .bar{position:absolute;top:26px;left:0;right:0;height:44px;display:flex;align-items:center;padding:0 12px 0 14px;background:#f8fafc;z-index:3}
+.chat .bar b{flex:1;margin-left:14px;color:#0f766e;font-size:14px;font-weight:700}
+.chat .bar svg{width:18px;height:18px;fill:#0f766e}
+.chat .view{position:absolute;top:72px;bottom:66px;left:0;right:0;overflow:hidden}
+.chat .list{position:absolute;left:0;right:0;top:0;padding:4px 11px 10px;display:flex;flex-direction:column;gap:8px;font-size:9.6px;line-height:1.5}
+.chat .u{align-self:flex-end;max-width:204px;background:#0f766e;color:#fff;padding:7px 10px;border-radius:11px 11px 3px 11px}
+.chat .a{align-self:flex-start;max-width:204px}
+.chat .lab{display:flex;align-items:center;gap:3px;color:#0f766e;font-weight:700;font-size:8.6px;padding:0 0 3px 3px}
+.chat .lab svg{width:9px;height:9px;fill:#0f766e}
+.chat .txt{background:#f1f5f9;padding:7px 10px;border-radius:11px 11px 11px 3px;white-space:pre-line}
+.chat .acts{display:flex;gap:13px;padding:6px 0 0 8px}
+.chat .acts svg{width:11px;height:11px;fill:rgba(100,116,139,.6)}
+.chat .dots{display:flex;align-items:center;gap:6px;background:#f1f5f9;padding:7px 10px;border-radius:11px 11px 11px 3px}
+.chat .spin{width:10px;height:10px;border-radius:50%;border:2px solid #cfe3e1;border-top-color:#0f766e;animation:spin .8s linear infinite}
+@keyframes spin{to{transform:rotate(360deg)}}
+.chat .foot{position:absolute;left:0;right:0;bottom:0;padding:0 9px 12px;background:#f8fafc}
+.chat .in{display:flex;align-items:center;gap:6px}
+.chat .box{flex:1;height:36px;border:1px solid #94a3b8;border-radius:14px;display:flex;align-items:center;padding:0 11px;font-size:10px;color:#64748b}
+.chat .send{width:33px;height:33px;border-radius:50%;background:#b2d3d1;display:grid;place-items:center}
+.chat .send svg{width:16px;height:16px;fill:#fff}
+.chat .disc{text-align:center;font-size:7.4px;color:rgba(100,116,139,.7);margin-top:5px}
+.look{width:300px;padding:12px 16px}
+.look b{font-size:.9rem}.look em{font-size:.8rem}
+.look .ic{width:40px;height:40px}.look .ic svg{width:20px;height:20px}
+.limit-card{left:30px;top:560px;width:380px;padding:16px 20px;display:flex;gap:14px;align-items:center}
+.limit-card b{display:block;font-size:.95rem;line-height:1.3}
+.limit-card small{display:block;color:#6b7a78;font-size:.82rem;line-height:1.35}
+
 /* ---------- how it works ---------- */
 .how{padding:120px 0 90px}
 .how h2,.pricing h2,.faq h2{font-size:clamp(2rem,4vw,2.8rem);line-height:1.1;letter-spacing:-.02em;margin:0 0 40px}
@@ -294,7 +325,7 @@ footer a{color:#d6ebe5}
 <section id="features" class="features-intro">
   <div class="wrap">
     <h2>Everything after checkout, handled</h2>
-    <p>Scroll through the five things SnapReturn does for every purchase.</p>
+    <p>Scroll through the six things SnapReturn does for every purchase.</p>
   </div>
 </section>
 
@@ -444,6 +475,43 @@ footer a{color:#d6ebe5}
   </div></div>
 </section>
 
+<!-- 6. AI Assistant -->
+<section class="chapter" data-ch="ai" aria-labelledby="ch6">
+  <div class="pin"><div class="wrap">
+    <div class="copy">
+      <div class="kicker"><i>6</i>SnapReturn Assistant <span class="pro">New</span></div>
+      <h3 id="ch6">Ask anything about your returns.</h3>
+      <p>Got a question about a return or a warranty? Just ask. The AI assistant checks the items you're tracking, looks up the store's return policy and walks you through what to do next.</p>
+      <ul><li>Answers based on your own receipts and deadlines</li><li>Return policies for 100+ stores</li><li>Step-by-step help when something breaks</li></ul>
+      <div class="progress"><span></span></div>
+    </div>
+    <div class="stage-box"><div class="stage" aria-hidden="true">
+      <div class="phone"><div class="screen"><div class="chat">
+        <div class="bar"><svg viewBox="0 0 24 24"><path d="M20 11H7.83l5.59-5.59L12 4l-8 8 8 8 1.41-1.41L7.83 13H20v-2z"/></svg><b>SnapReturn Assistant</b><svg viewBox="0 0 24 24"><path d="M15 16h4v2h-4zm0-8h7v2h-7zm0 4h6v2h-6zM3 18c0 1.1.9 2 2 2h6c1.1 0 2-.9 2-2V8H3v10zM14 5h-3l-1-1H6L5 5H2v2h12z"/></svg></div>
+        <div class="view"><div class="list">
+          <div class="u m">Can I still return anything I'm tracking?</div>
+          <div class="a m think"><div class="lab"><svg viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>Assistant</div><div class="dots"><span class="spin"></span>Thinking…</div></div>
+          <div class="a m"><div class="lab"><svg viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>Assistant</div><div class="txt">Yes, you can still return both items you are tracking:
+
+- Your Sony WH-1000XM5 headphones from Best Buy have 3 days left to return, until Oct 12.
+- Your SanDisk 1TB SSD from Best Buy has 3 days left to return, until Oct 12.</div><div class="acts"><svg viewBox="0 0 24 24"><path d="M9 21h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.58 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2zM9 9l4.34-4.34L12 10h9v2l-3 7H9V9zM1 9h4v12H1z"/></svg><svg viewBox="0 0 24 24"><path d="M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm0 12l-4.34 4.34L12 14H3v-2l3-7h9v10zm4-12h4v12h-4z"/></svg><svg viewBox="0 0 24 24"><path d="M12.36 6l.4 2H18v6h-3.36l-.4-2H7V6h5.36M14 4H5v17h2v-7h5.6l.4 2h7V6h-5.6L14 4z"/></svg></div></div>
+          <div class="u m">My headphones stopped charging. Are they still under warranty?</div>
+          <div class="a m think"><div class="lab"><svg viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>Assistant</div><div class="dots"><span class="spin"></span>Thinking…</div></div>
+          <div class="a m"><div class="lab"><svg viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg>Assistant</div><div class="txt">Yes. Your headphones are covered by Sony's manufacturer warranty and your Best Buy protection plan until Aug 2027.
+
+Since the return window is still open, the fastest fix is to return or exchange them at Best Buy before Oct 12.</div><div class="acts"><svg viewBox="0 0 24 24"><path d="M9 21h9c.83 0 1.54-.5 1.84-1.22l3.02-7.05c.09-.23.14-.47.14-.73v-2c0-1.1-.9-2-2-2h-6.31l.95-4.57.03-.32c0-.41-.17-.79-.44-1.06L14.17 1 7.58 7.59C7.22 7.95 7 8.45 7 9v10c0 1.1.9 2 2 2zM9 9l4.34-4.34L12 10h9v2l-3 7H9V9zM1 9h4v12H1z"/></svg><svg viewBox="0 0 24 24"><path d="M15 3H6c-.83 0-1.54.5-1.84 1.22l-3.02 7.05c-.09.23-.14.47-.14.73v2c0 1.1.9 2 2 2h6.31l-.95 4.57-.03.32c0 .41.17.79.44 1.06L9.83 23l6.59-6.59c.36-.36.58-.86.58-1.41V5c0-1.1-.9-2-2-2zm0 12l-4.34 4.34L12 14H3v-2l3-7h9v10zm4-12h4v12h-4z"/></svg><svg viewBox="0 0 24 24"><path d="M12.36 6l.4 2H18v6h-3.36l-.4-2H7V6h5.36M14 4H5v17h2v-7h5.6l.4 2h7V6h-5.6L14 4z"/></svg></div></div>
+        </div></div>
+        <div class="foot"><div class="in"><div class="box">Ask about a return or warranty…</div><div class="send"><svg viewBox="0 0 24 24"><path d="M3.4 20.4l17.45-7.48c.81-.35.81-1.49 0-1.84L3.4 3.6c-.66-.29-1.39.2-1.39.91L2 9.12c0 .5.37.93.87.99L17 12 2.87 13.88c-.5.07-.87.5-.87 1l.01 4.61c0 .71.73 1.2 1.39.91z"/></svg></div></div>
+        <div class="disc">AI answers can be wrong. Check important details with the store.</div></div>
+      </div></div></div>
+      <div class="card row-card look fly" style="left:0;top:150px"><div class="ic"><svg viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 8h6M9 12h6M9 16h3"/></svg></div><div><b>Checking your items</b><em>2 still returnable</em></div></div>
+      <div class="card row-card look fly" style="right:0;top:250px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M4 10h16l-1.5-5h-13zM5 10v10h14V10M10 20v-5h4v5"/></svg></div><div><b>Best Buy return policy</b><em>15 days from purchase</em></div></div>
+      <div class="card row-card look fly" style="left:0;top:380px"><div class="ic"><svg viewBox="0 0 24 24"><path d="M12 3l8 3v6c0 5-3.5 8-8 9-4.5-1-8-4-8-9V6z"/><path d="M8.5 12l2.5 2.5 4.5-5"/></svg></div><div><b>Checking warranty coverage</b><em>3 layers found</em></div></div>
+      <div class="card limit-card fly"><div class="ic"><svg style="fill:#fff;stroke:none" viewBox="0 0 24 24"><path d="M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"/></svg></div><div><b>5 free questions a day</b><small>Up to 60 a day with Pro</small></div></div>
+    </div></div>
+  </div></div>
+</section>
+
 <section class="how" id="how">
   <div class="wrap">
     <h2>How it works</h2>
@@ -487,6 +555,7 @@ footer a{color:#d6ebe5}
     <details><summary>How does Price Drop Protection work?</summary><p>It's a Pro feature. For the whole return window, SnapReturn checks the price at the store where you bought the item. If the price drops, you'll get an alert showing how much you could get back, either through a price adjustment or by rebuying and returning the original with your receipt.</p></details>
     <details><summary>Can I choose when I'm reminded about returns?</summary><p>Yes. Set reminders anywhere from 3 to 14 days before a return window closes. SnapReturn also adds a calendar event the day before your last day to return.</p></details>
     <details><summary>What is the Warranty Passport?</summary><p>It lists every layer of coverage on an item, from the store return window to protection plans, manufacturer warranties and credit card coverage, and guides you to the right place to file a claim.</p></details>
+    <details><summary>What can the AI assistant help with?</summary><p>Ask it about the items you're tracking, a store's return policy, your warranty coverage or how to use SnapReturn. It's an AI, not a person, so double-check important details with the store. Free includes 5 questions a day and Pro includes 60. Your questions and tracked items are sent to Google's Gemini AI to answer, as explained in our <a href="privacy.html">privacy policy</a>.</p></details>
     <details><summary>What happens to my data?</summary><p>Read our <a href="privacy.html">privacy policy</a> for details on what SnapReturn stores and why.</p></details>
   </div>
 </section>
@@ -591,6 +660,22 @@ footer a{color:#d6ebe5}
       var sheet=s.querySelector('.sheet'), top=lerp(H+20,.33*H,eo(sh))-eo(seg(p,.4,.66))*(.33*H+ (sheet.clientHeight-H) +10);
       sheet.style.transform='translateY('+top+'px)';
       var bc=s.querySelector('.best-card'), bt=seg(p,.72,.8); show(bc,bt,'scale('+(bt?eb(bt):0)+')');
+    },
+    ai:function(p,c){
+      var s=c.stage, ms=s.querySelectorAll('.m'), view=s.querySelector('.view'), list=s.querySelector('.list');
+      // [in, out] progress for: Q1, think1, A1, Q2, think2, A2
+      var tl=[[.04,2],[.1,.24],[.24,2],[.46,2],[.52,.68],[.68,2]];
+      var bottom=0;
+      ms.forEach(function(m,i){
+        var t=eo(seg(p,tl[i][0],tl[i][0]+.05)), gone=p>=tl[i][1];
+        m.style.display=gone?'none':'';
+        m.style.opacity=t; m.style.transform='translateY('+lerp(14,0,t)+'px)';
+        if(!gone&&t>0) bottom=m.offsetTop+m.offsetHeight;
+      });
+      var off=Math.max(0,bottom+10-view.clientHeight); list.style.transform='translateY('+(-off)+'px)';
+      var lk=s.querySelectorAll('.look');
+      [[.12,.26],[.17,.26],[.56,.7]].forEach(function(w,i){var t=seg(p,w[0],w[0]+.05),o=seg(p,w[1],w[1]+.04);show(lk[i],t*(1-o),'scale('+(t?eb(t):0)*(1-.1*o)+')');});
+      var lc=s.querySelector('.limit-card'), lt=seg(p,.86,.92); show(lc,lt,'scale('+(lt?eb(lt):0)+')');
     }
   };
 
