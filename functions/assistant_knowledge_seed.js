@@ -1,13 +1,13 @@
 /**
  * The SnapReturn Assistant's starter help articles. assistant.js writes
- * these to the `assistantKnowledge` Firestore collection automatically the
- * first time it finds that collection empty, so there's nothing to run by
- * hand. seed_assistant_knowledge.js can re-apply them later (for example
- * after editing this file) if you have local Google Cloud credentials.
+ * these to the `assistantKnowledge` Firestore collection automatically, and
+ * re-writes them whenever KNOWLEDGE_SEED_VERSION in assistant.js is bumped,
+ * so after editing this file: bump that number and deploy.
  *
  * Article fields: title, content (plain text), keywords (words people might
- * use). Articles added in the Firestore console use any other doc ID and are
- * never touched by the seeding.
+ * use). Re-seeding overwrites these doc IDs, so to customize one of these
+ * articles edit it here rather than in the console. Articles added in the
+ * console under any other doc ID are never touched.
  */
 const ARTICLES = [
   // ---- Using SnapReturn ----
@@ -108,16 +108,18 @@ const ARTICLES = [
   },
   {
     id: "app-plans",
-    title: "Free, Premium and Pro plans",
+    title: "Free and Pro plans",
     keywords: ["free", "premium", "pro", "plan", "subscription", "upgrade",
-      "limit", "locked", "price", "cost"],
+      "limit", "locked", "price", "cost", "items"],
     content:
-      "On the Free plan you can track 1 active item at a time; later items " +
-      "are locked until you upgrade. Premium unlocks tracking more items, " +
-      "AI warranty tracking and your full archive of returned and expired " +
-      "items. Pro adds Price Drop Protection and Wishlist price tracking. " +
-      "Current prices and the full feature list are on the upgrade screen " +
-      "in the app.",
+      "SnapReturn has two plans. Free tracks up to 10 active items at a " +
+      "time, with return reminders and calendar sync; items beyond that are " +
+      "locked until you upgrade. Pro tracks up to 50 items and adds Price " +
+      "Drop Protection, Wishlist price tracking, AI warranty tracking, your " +
+      "full archive of returned and expired items, more AI assistant " +
+      "questions and no ads. The old Premium plan is now part of Pro, and " +
+      "existing Premium subscribers get Pro. Current prices are on the " +
+      "upgrade screen in the app.",
   },
   {
     id: "app-backup",

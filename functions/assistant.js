@@ -30,7 +30,10 @@ const {
 const {ARTICLES: SEED_ARTICLES} = require("./assistant_knowledge_seed");
 
 // Questions per day, by subscription tier.
-const DAILY_LIMITS = {FREE: 5, PREMIUM: 25, PRO: 60};
+const DAILY_LIMITS = {FREE: 5, PRO: 60};
+// Bump when assistant_knowledge_seed.js changes so the starter articles are
+// re-applied on the next request (only the seeded doc IDs are overwritten).
+const KNOWLEDGE_SEED_VERSION = 2;
 
 const MAX_QUESTION_LENGTH = 1000;
 // How many earlier messages are sent to the model as conversation context.
@@ -349,9 +352,11 @@ function buildSystemPrompt(tier, countryIso) {
     "  coverage) with end dates, and guidance on where to file a claim.",
     "- Wishlist price tracking (Pro only): up to 5 items not bought yet,",
     "  prices compared across top retailers, refreshed every 24 hours.",
-    "- Plans: Free tracks 1 active item. Premium unlocks more items, AI",
-    "  warranty tracking and the full archive. Pro adds Price Drop",
-    "  Protection and Wishlist tracking. Prices are on the upgrade screen.",
+    "- Plans: there are two, Free and Pro. Free tracks up to 10 active",
+    "  items with reminders and calendar sync. Pro tracks up to 50 and adds",
+    "  Price Drop Protection, Wishlist tracking, AI warranty tracking, the",
+    "  full archive, more assistant questions and no ads. There is no",
+    "  Premium plan anymore. Prices are on the upgrade screen.",
     "",
     "Scope: returns, refunds, exchanges, price adjustments, warranties and",
     "claims, the user's tracked purchases, and how to use SnapReturn.",
@@ -649,11 +654,15 @@ async function loadKnowledge() {
     return knowledgeCache.articles;
   }
   const collection = admin.firestore().collection("assistantKnowledge");
-  const snapshot = await collection.get();
-  let docs = snapshot.docs.map((doc) => doc.data());
-  if (docs.length === 0) {
-    docs = await seedKnowledge(collection);
+  const metaRef = admin.firestore()
+      .collection("assistantKnowledgeMeta").doc("seed");
+  const meta = await metaRef.get();
+  if (!meta.exists || meta.data().version !== KNOWLEDGE_SEED_VERSION) {
+    await seedKnowledge(collection);
+    await metaRef.set({version: KNOWLEDGE_SEED_VERSION, seededAt: Date.now()});
   }
+  const snapshot = await collection.get();
+  const docs = snapshot.docs.map((doc) => doc.data());
   const articles = docs
       .filter((article) => article.active !== false && article.content)
       .map((article) => ({
@@ -669,8 +678,10 @@ async function loadKnowledge() {
 }
 
 /**
- * Writes the starter articles when the collection is empty, so the
- * knowledge base works on first use without a manual seed step.
+ * Writes (or re-writes) the starter articles from assistant_knowledge_seed.js
+ * under their fixed doc IDs, so the knowledge base works on first use and
+ * picks up edits after KNOWLEDGE_SEED_VERSION is bumped. Articles added in
+ * the console under other IDs are left alone.
  * @param {Object} collection - The assistantKnowledge collection reference.
  * @return {Promise<Array<Object>>} The written article data.
  */
@@ -852,7 +863,9 @@ async function addReviewItem(entry) {
  */
 function normalizeTier(value) {
   const tier = String(value || "FREE").toUpperCase();
-  return DAILY_LIMITS[tier] ? tier : "FREE";
+  // The retired Premium plan is honored as Pro.
+  if (tier === "PRO" || tier === "PREMIUM") return "PRO";
+  return "FREE";
 }
 
 module.exports = {

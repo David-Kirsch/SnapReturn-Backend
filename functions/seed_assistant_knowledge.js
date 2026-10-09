@@ -10,8 +10,8 @@
  * people might use), active (set false to hide one without deleting it).
  * The assistant picks up edits within about five minutes, no redeploy.
  *
- * You normally don't need this: assistant.js seeds the collection itself
- * the first time it finds it empty. Use this to re-apply edited articles.
+ * You normally don't need this: assistant.js seeds the collection itself,
+ * and re-applies the articles when KNOWLEDGE_SEED_VERSION is bumped.
  *
  * Usage (needs local credentials: `gcloud auth application-default login`):
  *   GOOGLE_CLOUD_PROJECT=snapreturn-2026 node seed_assistant_knowledge.js
