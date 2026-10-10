@@ -73,6 +73,21 @@ const ARTICLES = [
       "original with your receipt, if the store's policy allows it.",
   },
   {
+    id: "app-scan-long-receipt",
+    title: "How to scan a long receipt",
+    keywords: ["long", "receipt", "scan", "multiple", "photo", "page",
+      "section", "tall", "cut", "off", "fit", "add", "costco", "missing"],
+    content:
+      "For a receipt too long to fit in one photo, take several " +
+      "overlapping photos from top to bottom. In the scanner, take the " +
+      "first photo of the top, then tap + to add the next section, and " +
+      "repeat, up to 5 photos. Let each photo overlap the previous one by " +
+      "a line or two. SnapReturn reads them together as one receipt and " +
+      "won't count an item twice if it appears in two photos. If items " +
+      "are still missing, scan again with flatter, well-lit photos, or " +
+      "import photos from your gallery in the scanner.",
+  },
+  {
     id: "app-price-drop-wrong-item",
     title: "Price Drop Protection is tracking the wrong item",
     keywords: ["wrong", "item", "incorrect", "match", "rematch", "re-match",
@@ -129,11 +144,12 @@ const ARTICLES = [
       "limit", "locked", "price", "cost", "items"],
     content:
       "SnapReturn has two plans. Free tracks up to 10 active items at a " +
-      "time, with return reminders and calendar sync; items beyond that are " +
-      "locked until you upgrade. Pro tracks up to 50 items and adds Price " +
-      "Drop Protection, Wishlist price tracking, AI warranty tracking, your " +
-      "full archive of returned and expired items, more AI assistant " +
-      "questions and no ads. The old Premium plan is now part of Pro, and " +
+      "time, with return reminders, calendar sync and the Warranty " +
+      "Passport; items beyond that are locked until you upgrade. Pro tracks " +
+      "up to 50 items and adds Price Drop Protection, Wishlist price " +
+      "tracking, your full archive of returned and expired items, more AI " +
+      "assistant questions and no ads. The Warranty Passport is the same " +
+      "on both plans. The old Premium plan is now part of Pro, and " +
       "existing Premium subscribers get Pro. Current prices are on the " +
       "upgrade screen in the app.",
   },

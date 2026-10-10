@@ -33,7 +33,7 @@ const {ARTICLES: SEED_ARTICLES} = require("./assistant_knowledge_seed");
 const DAILY_LIMITS = {FREE: 5, PRO: 60};
 // Bump when assistant_knowledge_seed.js changes so the starter articles are
 // re-applied on the next request (only the seeded doc IDs are overwritten).
-const KNOWLEDGE_SEED_VERSION = 3;
+const KNOWLEDGE_SEED_VERSION = 5;
 
 const MAX_QUESTION_LENGTH = 1000;
 // How many earlier messages are sent to the model as conversation context.
@@ -342,6 +342,8 @@ function buildSystemPrompt(tier, countryIso) {
     "- Scan: photograph a paper receipt; SnapReturn reads the store, date,",
     "  items and prices and works out each return deadline from the store's",
     "  policy (100+ stores built in). The user picks which items to track.",
+    "  Long receipts: take overlapping photos top to bottom, tapping + in",
+    "  the scanner to add each section (up to 5); they're read as one.",
     "- Reminders: notifications from 3 to 14 days before a return window",
     "  closes (Settings > Reminders), plus an optional calendar event on the",
     "  day before the last day to return.",
@@ -363,8 +365,9 @@ function buildSystemPrompt(tier, countryIso) {
     "  prices compared across top retailers, refreshed every 24 hours.",
     "- Plans: there are two, Free and Pro. Free tracks up to 10 active",
     "  items with reminders and calendar sync. Pro tracks up to 50 and adds",
-    "  Price Drop Protection, Wishlist tracking, AI warranty tracking, the",
-    "  full archive, more assistant questions and no ads. There is no",
+    "  Price Drop Protection, Wishlist tracking, the full archive, more",
+    "  assistant questions and no ads. The Warranty Passport is the same",
+    "  on both plans. There is no",
     "  Premium plan anymore. Prices are on the upgrade screen.",
     "",
     "Scope: returns, refunds, exchanges, price adjustments, warranties and",
