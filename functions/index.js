@@ -807,17 +807,48 @@ const EXCLUDED_TERMS = [
 ];
 
 /**
+ * Normalizes a store name for comparison: lowercase, apostrophes dropped
+ * ("Macy's" -> "macys"), a trailing ".com"/".net" etc. removed, and every
+ * other non-alphanumeric run turned into one space.
+ * @param {string} name - Raw store/seller name.
+ * @return {string} Normalized name ("" if nothing usable).
+ */
+function normalizeMerchantName(name) {
+  return String(name || "")
+      .toLowerCase()
+      .replace(/['’`]/g, "")
+      .replace(/\.(com|net|org|co|us)\b/g, " ")
+      .replace(/[^a-z0-9]+/g, " ")
+      .trim();
+}
+
+/**
  * Checks if a seller string matches a merchant name.
+ *
+ * Matches on whole words, not raw substrings: the shorter name has to
+ * appear in the longer one as complete word(s). A plain substring check
+ * made short store names match unrelated ones -- the shoe brand "On" was
+ * treated as Amazon ("amaz-on") and matched any seller with "on" inside
+ * a word. "Best Buy" still matches "Best Buy - Marketplace", "Walmart"
+ * matches "Walmart.com", and "Macy's" matches "Macys".
+ * Names written with and without spaces ("Nordstrom Rack" vs
+ * "NordstromRack") also match, but only when both are 5+ characters, so
+ * short names can't sneak in that way.
  * @param {string} sellerStr - The seller name from the listing.
  * @param {string} merchantStr - The target merchant name.
  * @return {boolean} True if the seller matches the merchant name.
  */
 function matchesMerchant(sellerStr, merchantStr) {
-  if (!sellerStr || !merchantStr) return false;
-  const s = sellerStr.toLowerCase().trim();
-  const m = merchantStr.toLowerCase().trim();
+  const s = normalizeMerchantName(sellerStr);
+  const m = normalizeMerchantName(merchantStr);
   if (!s || !m) return false;
-  return s.includes(m) || m.includes(s);
+  if (s === m) return true;
+  const [shorter, longer] = s.length <= m.length ? [s, m] : [m, s];
+  if (` ${longer} `.includes(` ${shorter} `)) return true;
+  const sj = s.replace(/ /g, "");
+  const mj = m.replace(/ /g, "");
+  if (sj.length >= 5 && mj.length >= 5 && sj === mj) return true;
+  return false;
 }
 
 /**
@@ -1527,12 +1558,10 @@ async function fetchGoogleShoppingBestPrice(
   const auth = DATAFORSEO_AUTH;
 
   let extractedProductId = productId;
-  // Set only when Phase 1 resolves a product_id via an exact match against
-  // the purchase retailer (branch 1 below), with a usable price+url on that
-  // same matched item -- used as a fallback offer below when Phase 2 (the
-  // live sellers lookup) can't confirm a current listing for this retailer.
-  let matchedFromPurchaseRetailer = false;
-  let phase1FallbackOffer = null;
+  // Title of the Phase 1 listing the product_id was picked from -- only
+  // known when this call resolved a NEW product_id (a cached one skips
+  // Phase 1). Used to look up the warranty for the newly matched product.
+  let matchedProductTitle = null;
 
   try {
     if (!extractedProductId) {
@@ -1611,7 +1640,6 @@ async function fetchGoogleShoppingBestPrice(
                            item.product_id && isNotRefurbished &&
                            isCleanSeller && isNotBlacklisted;
             });
-            if (matchedItem) matchedFromPurchaseRetailer = true;
           }
 
           // 2. Fallback: any trusted retailer from the list
@@ -1643,42 +1671,11 @@ async function fetchGoogleShoppingBestPrice(
 
           if (matchedItem && matchedItem.product_id) {
             extractedProductId = matchedItem.product_id;
+            matchedProductTitle = matchedItem.title || null;
             console.log(
                 `Found product_id:
                   ${extractedProductId} via fallback matching.`,
             );
-
-            // Phase 1's own search result already carries a price and a
-            // link (shopping_url/check_url -- Google Shopping's own page
-            // for it, since this endpoint's "url" field is deprecated
-            // and always null) for the matched item. It's not a live
-            // current-seller offer the way Phase 2's is, but only ever
-            // used below when Phase 2 comes back empty for this retailer
-            // -- so the user at least sees a real price and "we're
-            // monitoring this" immediately, instead of nothing, on the
-            // very first check for a brand-new item. Restricted to a
-            // match found via branch 1 above (the exact purchase
-            // retailer) -- branches 2/3 can resolve a valid product_id
-            // from a DIFFERENT seller entirely, whose price wouldn't
-            // reflect what this item actually costs at the retailer the
-            // user bought it from.
-            if (matchedFromPurchaseRetailer) {
-              const phase1Price = matchedItem.price ||
-                matchedItem.base_price || matchedItem.total_price || null;
-              const phase1Url = matchedItem.shopping_url ||
-                matchedItem.check_url || matchedItem.url || null;
-              if (typeof phase1Price === "number" && phase1Price > 0 &&
-                  phase1Url) {
-                phase1FallbackOffer = {
-                  base_price: phase1Price,
-                  seller_name: matchedItem.seller ||
-                    matchedItem.seller_name || merchantName,
-                  url: phase1Url,
-                  title: matchedItem.title || keyword,
-                  source: "google",
-                };
-              }
-            }
           }
         }
       }
@@ -1801,15 +1798,13 @@ async function fetchGoogleShoppingBestPrice(
             )) || null;
         }
 
-        // Phase 2 completed but found no *current* listing for this
-        // retailer specifically -- fall back to Phase 1's own price for
-        // the matched item (see phase1FallbackOffer above) so the user
-        // still sees a real price and this is still recognized as
-        // "monitoring", instead of an empty result on what may just be
-        // a brand-new item Phase 2's sellers index hasn't caught up to yet.
+        // Offers (price + link) only ever come from Phase 2 -- the
+        // sellers API for the stored product_id -- so every link is the
+        // retailer's own product page ("url"), never Phase 1's Google
+        // Shopping page. If this retailer has no current listing there,
+        // there's no offer this run; the product_id is still kept.
         const topOffers = merchantName ?
-            (merchantListing ? [merchantListing] :
-              (phase1FallbackOffer ? [phase1FallbackOffer] : [])) :
+            (merchantListing ? [merchantListing] : []) :
             uniqueListings
                 .sort((a, b) => a.base_price - b.base_price)
                 .slice(0, 3);
@@ -1817,6 +1812,7 @@ async function fetchGoogleShoppingBestPrice(
         return {
           topOffers,
           matchedProductId: extractedProductId,
+          matchedProductTitle,
         };
       }
     }
@@ -1826,12 +1822,11 @@ async function fetchGoogleShoppingBestPrice(
     // still preserved here when Phase 1 resolved one -- same reasoning as
     // the comment above: it's a validated Google catalog entry, so losing
     // it here would force a full Phase 1 re-search next time purely
-    // because Phase 2 had a bad run. phase1FallbackOffer likewise still
-    // applies here, gated the same way (only ever set when Phase 1 matched
-    // the exact purchase retailer with a usable price+url).
+    // because Phase 2 had a bad run.
     return {
-      topOffers: phase1FallbackOffer ? [phase1FallbackOffer] : [],
+      topOffers: [],
       matchedProductId: extractedProductId || null,
+      matchedProductTitle,
     };
   } catch (error) {
     console.error("DataForSEO Two-Step Price Check Failed:", error);
@@ -1888,6 +1883,8 @@ async function fetchBestMarketPrice(
       topOffers: amazonListings,
       matchedProductId: amazonListings.length > 0 ?
         amazonListings[0].asin : null,
+      matchedProductTitle: amazonListings.length > 0 ?
+        (amazonListings[0].title || null) : null,
     };
   }
 
@@ -1916,6 +1913,31 @@ async function fetchBestMarketPrice(
 }
 
 // Runs every day at 9:00 AM with extended timeout for concurrent processing
+/**
+ * When a price check assigns an item a product id it didn't have before
+ * (first match, or a fresh re-search after the cached id stopped working),
+ * flags the item so refreshWarrantyOnProductMatch looks up the warranty
+ * for that exact product. Mutates item in place; no-op when the id is
+ * unchanged.
+ * @param {Object} item - The Firestore receipt item about to be saved.
+ * @param {?string} previousProductId - The item's product id before.
+ * @param {Object} result - fetchBestMarketPrice's result.
+ */
+function markWarrantyCheckIfNewProduct(item, previousProductId, result) {
+  const newId = result && result.matchedProductId;
+  if (!item || !newId) return;
+  if (String(newId) === String(previousProductId || "")) return;
+  const title = String(result.matchedProductTitle || "").slice(0, 200);
+  item.pendingWarrantyCheck = {
+    productId: String(newId),
+    title: title || null,
+  };
+  console.log(
+      `[WarrantyOnMatch] item ${item.id} matched new product ${newId} ` +
+      `("${title}"); queued warranty check`,
+  );
+}
+
 exports.checkPricesDaily = onSchedule({
   schedule: "0 9 * * *",
   timeZone: "America/New_York",
@@ -2434,6 +2456,8 @@ exports.processUserPrices = onTaskDispatched({
               seller: listing.seller_name,
               shopping_url: listing.url,
             }));
+          markWarrantyCheckIfNewProduct(
+              freshItems[itemIndex], productId, result);
           freshItems[itemIndex].productId = extractedProductId;
           freshItems[itemIndex].stockImageUrl =
             freshItems[itemIndex].stockImageUrl ||
@@ -2929,11 +2953,50 @@ exports.findReturnPolicyWithGemini = onCall({
     return {text: JSON.stringify(emptyPolicy())};
   }
 
-  // Return policy is a property of (merchant, category, country), not of the
-  // user, so it caches cleanly and stays consistent between users.
-  const cacheKey =
-    `${countryIso}__${slugify(merchant)}__${slugify(category)}`;
+  // Stores often have item-specific windows that differ from their
+  // standard policy (Target: 90 days for most items but 14 for Apple
+  // products and 30 for electronics), so the policy is looked up for this
+  // specific item at this store and cached per (country, store, category,
+  // item) -- not per store. The item part is the brand plus the first six
+  // words of the item name, so the same product bought again reuses it.
+  const brand = sanitizeForPrompt(request.data.brand, 40) || "";
+  const itemKey = slugify(`${brand} ${(item || "").split(/\s+/)
+      .slice(0, 6).join(" ")}`);
+  const cacheKey = `v2__${countryIso}__${slugify(merchant)}__` +
+    `${slugify(category)}__${itemKey}`;
+
+  // Curated store-wide policy, seeded from a hand-verified retailer list.
+  // It only knows each store's STANDARD window, so it's no longer returned
+  // up front: the item-specific lookup below runs first, and this is only
+  // the fallback when that lookup can't verify an answer.
+  const merchantOverrideKey = `${countryIso}__${slugify(merchant)}`;
+  const merchantOverride =
+    await readMerchantPolicyOverride(merchantOverrideKey);
+  const overrideResponse = () => ({
+    text: JSON.stringify({
+      return_days: merchantOverride.returnDays,
+      confidence: "low",
+      notes: [merchantOverride.notes,
+        "This is the store's standard return window; we couldn't confirm " +
+        "whether this item has a different one."].filter(Boolean).join(" "),
+      domain: merchantOverride.domain || null,
+      source_url: merchantOverride.sourceUrl || null,
+      statutory_rights_summary: merchantOverride.statutoryRights || null,
+      verified: true,
+      policy_source: "merchant_override",
+      fetched_at: Date.now(),
+      from_cache: false,
+    }),
+  });
+  const hasOverride = Boolean(merchantOverride &&
+    typeof merchantOverride.returnDays === "number");
+
   const cached = await readCachedLookup("policyCache", cacheKey);
+  if (cached && cached.returnDays == null && hasOverride) {
+    console.log("[PolicyLookup] cached lookup was inconclusive, using " +
+      "store-wide override");
+    return overrideResponse();
+  }
   if (cached) {
     console.log("[PolicyLookup] served from cache, no Gemini call");
     return {
@@ -2952,40 +3015,23 @@ exports.findReturnPolicyWithGemini = onCall({
     };
   }
 
-  // Curated, merchant-level override (independent of item category), seeded
-  // from a hand-verified retailer list. Checked before falling through to
-  // the search-grounded lookup, which legitimately returns no days whenever
-  // it can't verify a source page for this merchant.
-  const merchantOverrideKey = `${countryIso}__${slugify(merchant)}`;
-  const merchantOverride =
-    await readMerchantPolicyOverride(merchantOverrideKey);
-  if (merchantOverride && typeof merchantOverride.returnDays === "number") {
-    console.log(
-        "[PolicyLookup] served from merchant override, no Gemini call",
-    );
-    return {
-      text: JSON.stringify({
-        return_days: merchantOverride.returnDays,
-        confidence: "high",
-        notes: merchantOverride.notes || null,
-        domain: merchantOverride.domain || null,
-        source_url: merchantOverride.sourceUrl || null,
-        statutory_rights_summary: merchantOverride.statutoryRights || null,
-        verified: true,
-        policy_source: "merchant_override",
-        fetched_at: Date.now(),
-        from_cache: true,
-      }),
-    };
-  }
-
   try {
     const lookupPrompt =
-      `Research the return policy that applies to a consumer in ` +
-      `${countryName} for this purchase.\n` +
+      `Research the return window that applies to THIS specific item ` +
+      `when bought from this merchant by a consumer in ${countryName}.\n` +
       `Merchant: "${merchant}"\n` +
       `Item: "${item || "unspecified"}"\n` +
+      (brand ? `Brand: "${brand}"\n` : "") +
       `Category: "${category}"\n\n` +
+      `Many stores have exceptions to their standard window by brand, ` +
+      `product type or department -- for example a store with 90-day ` +
+      `returns may allow only 14 days for Apple products or phones, or 30 ` +
+      `days for electronics. Read the merchant's policy page for every ` +
+      `exception and work out which one, if any, covers this item (by its ` +
+      `brand, product type or department). The return window you report ` +
+      `must be the one that applies to this item: the exception's window ` +
+      `if one applies, otherwise the store's standard window. Say which ` +
+      `exception applied, or that none did.\n` +
       `The category label was assigned automatically and may not match ` +
       `what this merchant actually sells. If it doesn't fit, ignore it and ` +
       `report the merchant's general return policy instead of concluding ` +
@@ -2993,9 +3039,9 @@ exports.findReturnPolicyWithGemini = onCall({
       `Report only what appears on pages you actually retrieved, and name ` +
       `the page each fact came from. If you cannot find the policy, say ` +
       `so explicitly rather than estimating a typical window.\n` +
-      `Cover: the standard return window in days, whether this category ` +
-      `has a shorter or longer window than the store default, and the URL ` +
-      `of the merchant's own return policy page.\n` +
+      `Cover: the store's standard window in days, the window that ` +
+      `applies to this item in days, the exception that applies (if any), ` +
+      `and the URL of the merchant's own return policy page.\n` +
       `Some items are excluded from returns entirely regardless of the ` +
       `window (opened software, recorded media, personalized or final-sale ` +
       `items, and similar). If you find that this exact item or category ` +
@@ -3034,6 +3080,8 @@ exports.findReturnPolicyWithGemini = onCall({
 
       const parsed = await formatAsJson(text, `{
   "return_days": 30,
+  "store_default_days": 90,
+  "exception_applied": "e.g. Apple products, or null if none applies",
   "confidence": "high" | "low" | "none",
   "notes": "short plain-language summary, or null",
   "domain": "merchant root domain, or null",
@@ -3041,6 +3089,9 @@ exports.findReturnPolicyWithGemini = onCall({
   "statutory_rights_summary": "statutory minimum in this country, or null",
   "is_non_returnable": true | false
 }
+
+return_days is the window for THIS item: the exception's window when an
+exception applies, otherwise the store's standard window.
 
 Set is_non_returnable to true whenever the notes say this exact item or its
 category (consumable, opened software, recorded media, personalized, final
@@ -3119,6 +3170,16 @@ general store-wide return window that does not apply to this item.`) || {};
       domain = attemptDomain;
       sourceUrl = attemptSourceUrl;
       notes = parsed.notes || null;
+      if (parsed.exception_applied && attemptReturnDays != null &&
+          !isNonReturnable) {
+        const exceptionNote = `${parsed.exception_applied}: ` +
+          `${attemptReturnDays}-day return window at ${merchant}` +
+          (Number(parsed.store_default_days) > 0 &&
+            Number(parsed.store_default_days) !== attemptReturnDays ?
+            ` (store standard is ${Number(parsed.store_default_days)} ` +
+            "days)." : ".");
+        notes = notes ? `${exceptionNote} ${notes}` : exceptionNote;
+      }
       statutoryRights = parsed.statutory_rights_summary || null;
 
       if (returnDays != null || attempt === maxAttempts) {
@@ -3144,6 +3205,11 @@ general store-wide return window that does not apply to this item.`) || {};
         POLICY_CACHE_TTL_MS : INCONCLUSIVE_CACHE_TTL_MS,
     };
     await writeCachedLookup("policyCache", cacheKey, payload);
+    if (returnDays == null && hasOverride) {
+      console.log("[PolicyLookup] item lookup inconclusive, using " +
+        "store-wide override");
+      return overrideResponse();
+    }
     console.log(
         `[PolicyLookup] final payload: ${JSON.stringify({
           return_days: returnDays,
@@ -3169,6 +3235,7 @@ general store-wide return window that does not apply to this item.`) || {};
     };
   } catch (error) {
     console.error("findReturnPolicyWithGemini failed:", error);
+    if (hasOverride) return overrideResponse();
     return {text: JSON.stringify(emptyPolicy())};
   }
 });
@@ -3177,21 +3244,25 @@ general store-wide return window that does not apply to this item.`) || {};
  * Gemini: warranty
  * ------------------------------------------------------------------ */
 
-exports.findDetailedWarrantyInfoWithGemini = onCall({
-  cors: true,
-  maxInstances: 10,
-  timeoutSeconds: 90,
-}, async (request) => {
-  if (!request.auth) {
-    throw new HttpsError("unauthenticated", "Must be authenticated");
-  }
-
-  const userId = request.auth.uid;
-  const item = sanitizeForPrompt(stripVariantSuffix(request.data.itemName));
-  const brand = sanitizeForPrompt(request.data.brandOrMerchant, 80);
-  const category = sanitizeForPrompt(request.data.category, 40) || "General";
-  const {countryIso, countryName} =
-    await resolveUserLocationAndLanguage(request.data, userId);
+/**
+ * Researches the manufacturer warranty for one product (search-grounded,
+ * source-verified, cached in warrantyCache). Shared by the
+ * findDetailedWarrantyInfoWithGemini callable (scan / user re-match) and
+ * refreshWarrantyOnProductMatch (a price check auto-matching an item to a
+ * new product), so both paths use the same logic and the same cache.
+ * @param {string} itemName - Product name (variant suffix is stripped).
+ * @param {string} brandOrMerchant - Brand, or merchant if unknown.
+ * @param {string} rawCategory - The item's category label.
+ * @param {string} countryIso - ISO country code for statutory rights.
+ * @param {string} countryName - Country display name for the prompt.
+ * @return {Promise<Object>} The warranty payload (all-null if unverified).
+ */
+async function lookupWarrantyInfo(
+    itemName, brandOrMerchant, rawCategory, countryIso, countryName,
+) {
+  const item = sanitizeForPrompt(stripVariantSuffix(itemName));
+  const brand = sanitizeForPrompt(brandOrMerchant, 80);
+  const category = sanitizeForPrompt(rawCategory, 40) || "General";
 
   console.log(
       `[WarrantyLookup] request item="${item}" brand="${brand}" ` +
@@ -3224,7 +3295,7 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
   }
 
   if (!item && !brand) {
-    return {text: JSON.stringify(emptyWarranty())};
+    return emptyWarranty();
   }
 
   const cacheKey =
@@ -3233,13 +3304,11 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
   const cached = await readCachedLookup("warrantyCache", cacheKey);
   if (cached) {
     console.log("[WarrantyLookup] served from cache, no Gemini call");
-    return {
-      text: JSON.stringify(Object.assign({}, cached.payload || {}, {
-        from_cache: true,
-        fetched_at: cached.fetchedAt || null,
-        warranty_source: cached.source,
-      })),
-    };
+    return Object.assign({}, cached.payload || {}, {
+      from_cache: true,
+      fetched_at: cached.fetchedAt || null,
+      warranty_source: cached.source,
+    });
   }
 
   try {
@@ -3452,17 +3521,211 @@ exports.findDetailedWarrantyInfoWithGemini = onCall({
         `[WarrantyLookup] final payload: ${JSON.stringify(payload)}`,
     );
 
-    return {
-      text: JSON.stringify(Object.assign({}, payload, {
-        fetched_at: Date.now(),
-        from_cache: false,
-        warranty_source: "lookup",
-      })),
-    };
+    return Object.assign({}, payload, {
+      fetched_at: Date.now(),
+      from_cache: false,
+      warranty_source: "lookup",
+    });
   } catch (error) {
     console.error("findDetailedWarrantyInfoWithGemini failed:", error);
-    return {text: JSON.stringify(emptyWarranty())};
+    return emptyWarranty();
   }
+}
+
+exports.findDetailedWarrantyInfoWithGemini = onCall({
+  cors: true,
+  maxInstances: 10,
+  timeoutSeconds: 90,
+}, async (request) => {
+  if (!request.auth) {
+    throw new HttpsError("unauthenticated", "Must be authenticated");
+  }
+  const {countryIso, countryName} =
+    await resolveUserLocationAndLanguage(request.data, request.auth.uid);
+  const payload = await lookupWarrantyInfo(
+      request.data.itemName, request.data.brandOrMerchant,
+      request.data.category, countryIso, countryName,
+  );
+  return {text: JSON.stringify(payload)};
+});
+
+// Same list as GeminiReceiptParser.findDetailedWarrantyInfo's early exit.
+const NO_WARRANTY_CATEGORIES = ["Groceries", "Clothing"];
+
+/**
+ * Adds months to a YYYY-MM-DD date, clamping to the end of the month the
+ * same way java.time.LocalDate.plusMonths does (Jan 31 + 1 = Feb 28/29).
+ * @param {string} isoDate - A YYYY-MM-DD date.
+ * @param {number} months - Months to add.
+ * @return {?string} The new YYYY-MM-DD date, or null if unparseable.
+ */
+function addMonthsToIsoDate(isoDate, months) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(isoDate || ""));
+  if (!m) return null;
+  const total = Number(m[2]) - 1 + months;
+  const year = Number(m[1]) + Math.floor(total / 12);
+  const month = ((total % 12) + 12) % 12;
+  const lastDay = new Date(Date.UTC(year, month + 1, 0)).getUTCDate();
+  const day = Math.min(Number(m[3]), lastDay);
+  return `${year}-${String(month + 1).padStart(2, "0")}-` +
+    `${String(day).padStart(2, "0")}`;
+}
+
+/**
+ * Writes a warranty lookup result onto a receipt item the same way the
+ * app's re-match refresh does (EmptyStateViewModel.refreshItemWarranty):
+ * replaces the manufacturer coverage layer and the top-level warranty
+ * fields. A store protection plan from the receipt stays the primary
+ * warranty; only its manufacturer layer is updated. An inconclusive
+ * lookup changes nothing, so a good scan-time answer is never wiped.
+ * @param {Object} item - The receipt item (mutated in place).
+ * @param {Object} res - lookupWarrantyInfo's payload.
+ * @param {string} merchantName - The receipt's merchant.
+ * @return {boolean} Whether the item was changed.
+ */
+function applyWarrantyToItem(item, res, merchantName) {
+  if (!res || res.warranty_months === null ||
+      res.warranty_months === undefined) {
+    return false;
+  }
+  const months = Math.max(0, Math.round(Number(res.warranty_months) || 0));
+  const hasMfr = months > 0;
+  const expiry = hasMfr ?
+    addMonthsToIsoDate(item.purchaseDateString, months) : null;
+  if (hasMfr && !expiry) return false;
+  const provider = res.provider_name || item.brand || merchantName || null;
+  const requirements = (res.requirements || []).length > 0 ?
+    res.requirements : ["Original Receipt", "Serial Number"];
+  const claimSteps = (res.claim_steps || []).length > 0 ?
+    res.claim_steps :
+    ["Contact manufacturer support", "Provide proof of purchase"];
+  const covered = res.covered_summary ||
+    "Hardware defects, manufacturing flaws, parts & labor.";
+  const excluded = res.exclusions_summary ||
+    "Accidental drops, liquid damage, misuse.";
+
+  const layers = Array.isArray(item.coverageLayers) ?
+    item.coverageLayers.filter((l) => l) : [];
+  const retailer = layers.filter((l) => l.type === "RETAILER_RETURN");
+  const others = layers.filter((l) =>
+    l.type !== "RETAILER_RETURN" && l.type !== "MANUFACTURER_LIMITED");
+  const mfrLayer = hasMfr ? [{
+    type: "MANUFACTURER_LIMITED",
+    providerName: provider || "",
+    durationMonths: months,
+    startDateString: item.purchaseDateString,
+    expiryDateString: expiry,
+    claimPortalUrl: res.claim_url || null,
+    supportPhone: res.support_phone || null,
+    coversAccidental: false,
+    requirements: requirements,
+    claimSteps: claimSteps,
+    coveredSummary: covered,
+    exclusionsSummary: excluded,
+  }] : [];
+  item.coverageLayers = retailer.concat(mfrLayer, others);
+
+  const hasStorePlan = item.warrantyType === "STORE_PLAN" && item.hasWarranty;
+  if (!hasStorePlan) {
+    item.hasWarranty = hasMfr;
+    item.warrantyMonths = hasMfr ? months : 0;
+    item.warrantyType = hasMfr ? "MANUFACTURER" : null;
+    item.warrantyProviderName = hasMfr ? provider : null;
+    item.claimPortalUrl = hasMfr ? (res.claim_url || null) : null;
+    item.supportPhone = hasMfr ? (res.support_phone || null) : null;
+    item.requiredForClaim = hasMfr ? requirements : [];
+    item.claimSteps = hasMfr ? claimSteps : [];
+    item.whatIsCovered = hasMfr ? covered : null;
+    item.whatIsExcluded = hasMfr ? excluded : null;
+    item.warrantyExpiryDateString = expiry;
+  }
+  return true;
+}
+
+/**
+ * Checks the warranty whenever a price check assigns an item a new
+ * product id (see markWarrantyCheckIfNewProduct). Runs as a trigger so
+ * the lookup never slows down or times out the price check itself, and
+ * works with the app closed. A user re-match in the app refreshes the
+ * warranty client-side and never sets the marker, so it isn't repeated
+ * here. This function's own write carries no markers, so it doesn't
+ * re-trigger itself.
+ */
+exports.refreshWarrantyOnProductMatch = onDocumentWritten({
+  document: "users/{userId}/receipts/{receiptId}",
+  timeoutSeconds: 300,
+  maxInstances: 10,
+}, async (event) => {
+  const after = event.data && event.data.after;
+  if (!after || !after.exists) return;
+  const data = after.data() || {};
+  const pending = (data.items || []).filter((it) =>
+    it && it.pendingWarrantyCheck && it.pendingWarrantyCheck.productId);
+  if (pending.length === 0) return;
+
+  const merchantName = data.merchantName || "";
+  const {countryIso, countryName} =
+    await resolveUserLocationAndLanguage({}, event.params.userId);
+
+  // itemId -> {productId, res}. res null = clear the marker, no change.
+  const lookups = {};
+  for (const it of pending) {
+    const marker = it.pendingWarrantyCheck;
+    const key = String(it.id);
+    const skip = it.isWarrantyManuallyEdited ||
+      NO_WARRANTY_CATEGORIES.includes(it.category);
+    let res = null;
+    if (!skip) {
+      try {
+        res = await lookupWarrantyInfo(
+            marker.title || it.itemName, it.brand || merchantName,
+            it.category, countryIso, countryName,
+        );
+      } catch (err) {
+        console.error(`[WarrantyOnMatch] lookup failed for ${key}:`, err);
+      }
+    }
+    console.log(
+        `[WarrantyOnMatch] item ${key} product ${marker.productId} ` +
+        `("${marker.title || it.itemName}") -> ` +
+        `${skip ? "skipped" : JSON.stringify(res && res.warranty_months)}`,
+    );
+    lookups[key] = {productId: String(marker.productId), res: res};
+  }
+
+  await admin.firestore().runTransaction(async (tx) => {
+    const fresh = await tx.get(after.ref);
+    if (!fresh.exists) return;
+    const freshItems = (fresh.data().items || []).slice();
+    let changed = false;
+    freshItems.forEach((fi, idx) => {
+      if (!fi) return;
+      const done = lookups[String(fi.id)];
+      if (!done) return;
+      const marker = fi.pendingWarrantyCheck;
+      // A different product was assigned while we were looking this one
+      // up -- leave its marker for the trigger that write fires.
+      if (marker && String(marker.productId) !== done.productId) return;
+      if (String(fi.productId || "") !== done.productId) {
+        if (marker) {
+          const cleared = Object.assign({}, fi);
+          delete cleared.pendingWarrantyCheck;
+          freshItems[idx] = cleared;
+          changed = true;
+        }
+        return;
+      }
+      const updated = Object.assign({}, fi);
+      delete updated.pendingWarrantyCheck;
+      applyWarrantyToItem(updated, done.res, merchantName);
+      freshItems[idx] = updated;
+      changed = true;
+    });
+    if (changed) {
+      // updatedAt bump makes the app's SyncManager pull the new warranty.
+      tx.update(after.ref, {items: freshItems, updatedAt: Date.now()});
+    }
+  });
 });
 
 /* ------------------------------------------------------------------ *
@@ -3545,6 +3808,126 @@ async function fetchGoogleShoppingSearchItems(
   }
 }
 
+/**
+ * Queries to try, in order, for a receipt item re-match. Google Shopping
+ * often leaves the receipt's store out of its results entirely (the
+ * brand's own site and other resellers fill the page), so after the
+ * plain brand + title search we add the store's name to the query
+ * ("... best buy"), which pulls that store's listing in. Then the title
+ * alone with the store name, then a shorter title. Duplicates dropped.
+ * @param {string} query - Title the user entered.
+ * @param {string} brand - Optional brand the user entered.
+ * @param {string} merchant - Receipt merchant (store) name.
+ * @return {Array<string>} Distinct search queries, most specific first.
+ */
+function buildReceiptRematchQueries(query, brand, merchant) {
+  const title = (query || "").trim();
+  const b = (brand || "").trim();
+  const hasBrand = b && title.toLowerCase().includes(b.toLowerCase());
+  const out = [];
+  const add = (q) => {
+    const v = (q || "").replace(/\s+/g, " ").trim();
+    if (v && !out.some((o) => o.toLowerCase() === v.toLowerCase())) {
+      out.push(v);
+    }
+  };
+  const store = (merchant || "").trim();
+  const withStore = (q) => store &&
+    !q.toLowerCase().includes(store.toLowerCase()) ? `${q} ${store}` : q;
+  const full = b && !hasBrand ? `${b} ${title}` : title;
+  let noBrand = title;
+  if (b) {
+    const re = new RegExp(b.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "ig");
+    noBrand = title.replace(re, " ");
+  }
+  const words = noBrand.split(/\s+/).filter(Boolean);
+  add(full);
+  add(withStore(full));
+  add(withStore(noBrand));
+  if (words.length > 4) add(withStore(words.slice(0, 4).join(" ")));
+  return out.slice(0, 4);
+}
+
+/**
+ * One Google Shopping search for a receipt re-match, keeping only
+ * listings sold by the receipt's own merchant (not similar items from
+ * other retailers, which this receipt can't be price-matched against).
+ * @param {string} searchQuery - Query to send.
+ * @param {string} fallbackTitle - Title to use when a listing has none.
+ * @param {string} merchant - Receipt merchant name.
+ * @param {number} locationCode - DataForSEO location code.
+ * @param {string} languageCode - DataForSEO language code.
+ * @return {Promise<Array<Object>>} Matching products (may be empty).
+ */
+async function searchGoogleForReceipt(
+    searchQuery, fallbackTitle, merchant, locationCode, languageCode,
+) {
+  const googleItems = await fetchGoogleShoppingSearchItems(
+      searchQuery, locationCode, languageCode,
+  );
+  const validProducts = [];
+  const seen = new Set();
+  const otherSellers = new Set();
+  for (const item of googleItems) {
+    const productId = item.product_id || item.item_id;
+    if (!productId || seen.has(productId)) continue;
+    const imageUrl = (item.product_images && item.product_images[0]) ||
+      (item.images && item.images[0]) || item.image_url;
+    if (!imageUrl) continue;
+    const rawSeller = item.seller || item.merchant || "";
+    if (!matchesMerchant(rawSeller, merchant)) {
+      if (rawSeller) otherSellers.add(rawSeller);
+      continue;
+    }
+    // "Walmart - SomeThirdPartyCo" contains "walmart" but is a
+    // marketplace third-party listing, not this receipt's retailer.
+    if (isMarketplaceThirdPartySeller(rawSeller.toLowerCase())) continue;
+    seen.add(productId);
+    validProducts.push({
+      productId: productId,
+      title: item.title || fallbackTitle,
+      imageUrl: imageUrl,
+      price: item.price || item.base_price || item.total_price || null,
+      merchant: merchant,
+      seller: rawSeller || merchant,
+      source: "google",
+    });
+  }
+  if (validProducts.length === 0 && googleItems.length > 0) {
+    console.log(`"${searchQuery}": ${googleItems.length} Google results, ` +
+      `none from "${merchant}". Sellers seen: ` +
+      `${Array.from(otherSellers).slice(0, 15).join(", ")}`);
+  }
+  return validProducts;
+}
+
+/**
+ * One Amazon search for a receipt re-match.
+ * @param {string} searchQuery - Query to send.
+ * @param {string} fallbackTitle - Title to use when a listing has none.
+ * @param {number} locationCode - DataForSEO location code.
+ * @param {string} languageCode - DataForSEO language code.
+ * @return {Promise<Array<Object>>} Amazon products (may be empty).
+ */
+async function searchAmazonForReceipt(
+    searchQuery, fallbackTitle, locationCode, languageCode,
+) {
+  const amazonItems = await fetchAmazonRawItems(
+      searchQuery, locationCode, languageCode, [], 120000,
+  );
+  return amazonItems
+      .filter((item) => item.image_url && item.data_asin)
+      .map((item) => ({
+        productId: item.data_asin,
+        title: item.title || fallbackTitle,
+        imageUrl: item.image_url,
+        price: item.price_from || null,
+        merchant: "Amazon",
+        seller: "Amazon",
+        source: "amazon",
+      }));
+}
+
 exports.searchProductsWithDataForSeo = onCall({
   cors: true,
   maxInstances: 10,
@@ -3564,7 +3947,12 @@ exports.searchProductsWithDataForSeo = onCall({
   const {locationCode, languageCode} =
     await resolveUserLocationAndLanguage(request.data, userId);
 
-  const searchQuery = brand ? `${brand} ${query}` : query;
+  // Don't double the brand when the user already typed it into the title
+  // ("Chirp Halo" + brand "Chirp" -> "Chirp Halo", not "Chirp Chirp Halo").
+  const cleanBrand = (brand || "").trim();
+  const searchQuery = cleanBrand &&
+    !(query || "").toLowerCase().includes(cleanBrand.toLowerCase()) ?
+    `${cleanBrand} ${query}` : query;
   // A receipt re-match search always carries the purchase merchant (see
   // GeminiReceiptParser.searchProducts); a wishlist add-item search never
   // does (there's nothing bought yet to anchor to). That single signal
@@ -3584,62 +3972,42 @@ exports.searchProductsWithDataForSeo = onCall({
 
   try {
     if (isReceiptContext) {
-      if (isAmazonMerchant) {
-        const amazonItems = await fetchAmazonRawItems(
-            searchQuery, locationCode, languageCode, [], 120000,
-        );
-        const validProducts = amazonItems
-            .filter((item) => item.image_url)
-            .map((item) => ({
-              productId: item.data_asin,
-              title: item.title || query,
-              imageUrl: item.image_url,
-              price: item.price_from || null,
-              merchant: "Amazon",
-              seller: "Amazon",
-              source: "amazon",
-            }))
-            .slice(0, 10);
-        console.log(`Found ${validProducts.length} Amazon products for ` +
-          `receipt item "${searchQuery}"`);
-        return {text: JSON.stringify(validProducts)};
-      }
-
-      // Non-Amazon merchant: search Google Shopping, but only offer
-      // listings that are actually this merchant's own -- not "similar
-      // items from other retailers", since those aren't a price this
-      // receipt can be tracked or price-matched against.
-      const googleItems = await fetchGoogleShoppingSearchItems(
-          searchQuery, locationCode, languageCode,
-      );
-      const validProducts = [];
-      for (const item of googleItems) {
-        const productId = item.product_id || item.item_id;
-        if (!productId) continue;
-        const imageUrl = (item.product_images && item.product_images[0]) ||
-          (item.images && item.images[0]) || item.image_url;
-        if (!imageUrl) continue;
-        const rawSeller = item.seller || item.merchant || "";
-        if (!matchesMerchant(rawSeller, merchant)) continue;
-        // A seller string like "Walmart - SomeThirdPartyCo" still
-        // contains "walmart" and passes matchesMerchant above, but it's a
-        // marketplace third-party listing, not this receipt's own
-        // retailer -- same guard fetchGoogleShoppingBestPrice already
-        // applies for the price-drop tracking path.
-        if (isMarketplaceThirdPartySeller(rawSeller.toLowerCase())) continue;
-        validProducts.push({
-          productId: productId,
-          title: item.title || query,
-          imageUrl: imageUrl,
-          price: item.price || item.base_price || item.total_price || null,
-          merchant: merchant,
-          seller: rawSeller || merchant,
-          source: "google",
-        });
-      }
-      console.log(`Found ${validProducts.length} products matching ` +
-        `merchant "${merchant}" for receipt item "${searchQuery}"`);
-      return {text: JSON.stringify(validProducts.slice(0, 10))};
+      // A single query can come back with zero usable results even when
+      // the product exists at this merchant: adding the brand (or other
+      // extra words) often pulls Google Shopping toward the brand's own
+      // store and other resellers, so every listing then fails the
+      // merchant filter below. So several query variants are searched
+      // (see buildReceiptRematchQueries) and their store-matched results
+      // merged.
+      const queries = buildReceiptRematchQueries(query, cleanBrand,
+          isAmazonMerchant ? "" : merchant);
+      const searchOne = (q) => (isAmazonMerchant ?
+        searchAmazonForReceipt(q, query, locationCode, languageCode) :
+        searchGoogleForReceipt(
+            q, query, merchant, locationCode, languageCode,
+        )).catch((e) => {
+        console.error(`Re-match search "${q}" failed:`, e);
+        return [];
+      });
+      // Run every query variant at the same time rather than one after
+      // another: each DataForSEO search takes 10-90s, so sequential
+      // retries ran out of time before reaching the variants that
+      // actually find the store's listing. Amazon searches are slower
+      // and the store name isn't needed there, so just the first two.
+      const toRun = isAmazonMerchant ? queries.slice(0, 2) : queries;
+      const results = await Promise.all(toRun.map(searchOne));
+      const merged = [];
+      const seen = new Set();
+      results.forEach((products, i) => {
+        console.log(`Re-match "${toRun[i]}": ${products.length} ` +
+          `products from "${merchant}"`);
+        for (const p of products) {
+          if (seen.has(p.productId)) continue;
+          seen.add(p.productId);
+          merged.push(p);
+        }
+      });
+      return {text: JSON.stringify(merged.slice(0, 10))};
     }
 
     // Wishlist context: nothing's been bought yet, so the user picks one
@@ -3825,6 +4193,7 @@ exports.checkSingleProductPrice = onCall({
         seller: listing.seller_name,
         shopping_url: listing.url,
       }));
+      markWarrantyCheckIfNewProduct(freshItems[targetIdx], productId, result);
       freshItems[targetIdx].productId = extractedProductId;
 
       // Same anti-spam gate as processUserPrices: only a genuinely new or
