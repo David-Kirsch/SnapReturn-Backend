@@ -1034,10 +1034,313 @@ const BLACKLISTED_RETAILERS = [
 
 const EXCLUDED_TERMS = [
   "refurbished", "open box",
-  "open-box", "renewed",
+  "open-box", "openbox", "renewed",
   "certified refurbished",
-  "used", "pre-owned",
+  "used", "pre-owned", "pre owned",
+  "restored", "reconditioned",
 ];
+
+/**
+ * Picks a store's regular new offer when the same product lists several
+ * offers from that one store. Google Shopping often lists a store's open-box
+ * or restored offer next to its new one without labeling it (Walmart's Beats
+ * Solo 4 at about half price), and keeping the cheapest offer per store let
+ * that one through. Offers within 15% of each other are treated as the same
+ * new item (take the cheapest); a much cheaper one alongside a regular-priced
+ * one is almost always not new, so the higher, regular offer is used.
+ * @param {Array<Object>} offers - Sellers API offers from ONE store.
+ * @return {?Object} The offer to use, or null if none is priced.
+ */
+function pickStoreOffer(offers) {
+  const priced = (offers || [])
+      .filter((o) => Number(o && o.base_price) > 0)
+      .sort((a, b) => a.base_price - b.base_price);
+  if (priced.length === 0) return null;
+  // Same variant = same description (a store's colors / sizes of one
+  // product have different descriptions and are legitimately priced
+  // differently -- Staples' Matte Black $149.95 vs another at $199.99).
+  const variant = (o) => String(o.details || o.title || "")
+      .toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+  for (const o of priced) {
+    const twin = priced.find((x) => x !== o && variant(x) === variant(o) &&
+      variant(o) && o.base_price < x.base_price * 0.85);
+    if (!twin) return o;
+    console.log(`[Offers] ${o.seller_name || o.seller}: ignoring ` +
+      `$${o.base_price} -- same item also listed at $${twin.base_price} ` +
+      `(likely open box / restored): ${o.url}`);
+  }
+  return priced[priced.length - 1];
+}
+
+/**
+ * Finds where a product page states [price] (as "$75", "$75.00" or a JSON
+ * price field like "price":75.0) and returns the non-new condition word
+ * (open box, restored, refurbished, used ...) written right next to it, if
+ * any. Product pages embed every seller option's offer data, so an open-box
+ * offer's price sits next to its condition even when the page itself is
+ * the new product's.
+ * @param {string} html - The product page.
+ * @param {number} price - The offer's price.
+ * @return {?string} The condition term found by the price, or null.
+ */
+function priceContextNotNew(html, price) {
+  const p = Number(price);
+  if (!html || !(p > 0)) return null;
+  const whole = Math.floor(p);
+  const cents = Math.round((p - whole) * 100);
+  const num = cents ?
+    `${whole}\\.${String(cents).padStart(2, "0")}0*` :
+    `${whole}(?:\\.0+)?`;
+  const re = new RegExp(`\\$\\s?${num}(?![\\d])|"(?:price|priceAmount|` +
+    `currentPrice|amount|value|salePrice|offerPrice|priceString)"\\s*:\\s*` +
+    `"?\\$?${num}(?![\\d])`, "gi");
+  const lower = html.toLowerCase();
+  let m;
+  let hits = 0;
+  while ((m = re.exec(html)) !== null && hits < 50) {
+    hits++;
+    const win = lower.slice(Math.max(0, m.index - 500), m.index + 500);
+    const term = EXCLUDED_TERMS.find((t) => new RegExp(
+        `(^|[^a-z])${t.replace(/[- ]/g, "[- _]?")}([^a-z]|$)`).test(win));
+    if (term) return term;
+  }
+  return null;
+}
+
+/**
+ * The store's own price for the NEW item on a product page, from the page's
+ * structured data: schema.org JSON-LD offers (skipping any whose
+ * itemCondition isn't new), then the product:price meta tags, then a
+ * "currentPrice" block (Walmart) whose surroundings don't mention a non-new
+ * condition. Used when Google Shopping only lists a store's open-box offer
+ * for a product: the link still opens the product page, which shows the
+ * regular new price.
+ * @param {string} html - The product page.
+ * @param {number} [skipPrice] - The skipped (open-box) offer's price, never
+ *   returned as the new price.
+ * @return {?{price: number, source: string}} The price, or null.
+ */
+function newPriceFromPage(html, skipPrice) {
+  if (!html) return null;
+  const isSkipped = (p) => Math.abs(Number(p) - Number(skipPrice || -1)) <
+    0.01;
+  const notNew = (text) => EXCLUDED_TERMS.some((t) => new RegExp(
+      `(^|[^a-z])${t.replace(/[- ]/g, "[- _]?")}([^a-z]|$)`)
+      .test(String(text || "").toLowerCase())) ||
+    /usedcondition|refurbishedcondition|damagedcondition/i.test(
+        String(text || ""));
+  const prices = [];
+  const visit = (node) => {
+    if (!node || typeof node !== "object") return;
+    if (Array.isArray(node)) {
+      node.forEach(visit);
+      return;
+    }
+    const type = [].concat(node["@type"] || []).join(" ");
+    if (/Offer/.test(type)) {
+      const price = Number(node.price || node.lowPrice);
+      if (price > 0 && !isSkipped(price) && !notNew(node.itemCondition) &&
+          !notNew(node.name)) {
+        prices.push({price, isNew: /newcondition/i.test(
+            String(node.itemCondition || ""))});
+      }
+    }
+    Object.keys(node).forEach((k) => visit(node[k]));
+  };
+  const ldRe = /<script[^>]+application\/ld\+json[^>]*>([\s\S]*?)<\/script>/gi;
+  let m;
+  while ((m = ldRe.exec(html)) !== null) {
+    try {
+      visit(JSON.parse(m[1].trim()));
+    } catch (err) {
+      // Not valid JSON; skip.
+    }
+  }
+  if (prices.length) {
+    const pick = prices.find((x) => x.isNew) || prices[0];
+    return {price: pick.price, source: "json-ld"};
+  }
+  const meta = html.match(new RegExp("<meta[^>]+(?:property|name)=" +
+      "[\"'](?:product|og):price:amount[\"'][^>]+content=[\"']([\\d.,]+)",
+  "i"));
+  if (meta && Number(meta[1].replace(/,/g, "")) > 0 &&
+      !isSkipped(meta[1].replace(/,/g, ""))) {
+    return {price: Number(meta[1].replace(/,/g, "")), source: "meta"};
+  }
+  const cpRe = /"currentPrice"\s*:\s*\{[^{}]*?"price"\s*:\s*([\d.]+)/g;
+  while ((m = cpRe.exec(html)) !== null) {
+    const win = html.slice(Math.max(0, m.index - 300), m.index + 300);
+    if (Number(m[1]) > 0 && !isSkipped(m[1]) && !notNew(win)) {
+      return {price: Number(m[1]), source: "currentPrice"};
+    }
+  }
+  return null;
+}
+
+/** New-item price read from each store page this run (by page URL). */
+const STORE_PAGE_NEW_PRICE = new Map();
+
+/**
+ * The store page's new-item price found by offerPageNotNewReason for this
+ * offer's page, if the page was read in the last 12 hours.
+ * @param {Object} offer - The skipped offer (its url).
+ * @return {?{price: number, source: string, url: string}} Or null.
+ */
+function storePageNewPrice(offer) {
+  const pageKey = String((offer && offer.url) || "").split(/[?#]/)[0]
+      .toLowerCase();
+  const hit = STORE_PAGE_NEW_PRICE.get(pageKey);
+  if (!hit || Date.now() - hit.at > 12 * 60 * 60 * 1000) return null;
+  return {price: hit.price, source: hit.source,
+    url: String(offer.url).split(/[?#]/)[0]};
+}
+
+/**
+ * Checks a would-be price-drop offer against the store's own product page.
+ * Stores list open-box / restored stock as a separate product page (Walmart's
+ * "(Open Box) Beats Solo 4" at $75, ip/5326288985) that Google Shopping
+ * groups with the new product, and the Sellers API gives no sign of it: the
+ * offer's title is just "Walmart", no condition, a plain link. The page's own
+ * title says it, so read that (title / og:title only -- the page body links
+ * to other open-box items). Verdicts are cached per page for 7 days.
+ * If the page can't be read (bot wall, timeout), falls back to the offer's
+ * "Usually $X" note: a usual price far below what was paid for the new item
+ * means this listing isn't the new one.
+ * @param {Object} offer - Sellers API offer (url, base_price, annotation).
+ * @param {number} purchasePrice - What the user paid.
+ * @return {Promise<?string>} Why it isn't a new item, or null if it is
+ *   (or we can't tell).
+ */
+async function offerPageNotNewReason(offer, purchasePrice) {
+  const url = String((offer && offer.url) || "");
+  if (!/^https?:\/\//i.test(url)) return null;
+  const pageKey = url.split(/[?#]/)[0].toLowerCase();
+  // Per page AND price: one page can carry a new and an open-box offer.
+  const cacheId = require("crypto").createHash("sha1")
+      .update(`v2|${pageKey}|${Number(offer.base_price) || 0}`)
+      .digest("hex");
+  const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+  const db = admin.firestore();
+  try {
+    const cached = await db.collection("offerConditionCache").doc(cacheId)
+        .get();
+    const c = cached.exists ? cached.data() : null;
+    const age = c ? Date.now() - (c.checkedAt || 0) : Infinity;
+    // A "new" verdict holds for a week. A "not new" one is re-read after
+    // 12h, because the page's regular price (used instead) changes.
+    if (c && c.readable && age < WEEK_MS &&
+        (!c.reason || age < 12 * 60 * 60 * 1000)) {
+      if (c.reason && c.newPrice > 0) {
+        STORE_PAGE_NEW_PRICE.set(pageKey, {price: c.newPrice,
+          source: c.newPriceSource || "cache", at: c.checkedAt});
+      }
+      return c.reason || null;
+    }
+  } catch (err) {
+    // Cache miss is fine.
+  }
+
+  let pageTitle = null;
+  let offerContext = null;
+  let pageNewPrice = null;
+  try {
+    const res = await axios.get(url, {
+      timeout: 8000,
+      maxRedirects: 5,
+      maxContentLength: 3 * 1024 * 1024,
+      responseType: "text",
+      headers: {
+        "User-Agent": "Mozilla/5.0 (Linux; Android 14; Pixel 8) " +
+          "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/129.0 Mobile " +
+          "Safari/537.36",
+        "Accept": "text/html,application/xhtml+xml",
+        "Accept-Language": "en-US,en;q=0.9",
+      },
+    });
+    const html = String(res.data || "");
+    const og = html.match(
+        /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)/i);
+    const tt = html.match(/<title[^>]*>([^<]+)<\/title>/i);
+    const h1 = html.match(/<h1[^>]*>([\s\S]{1,300}?)<\/h1>/i);
+    offerContext = priceContextNotNew(html, offer.base_price);
+    pageNewPrice = newPriceFromPage(html, offer.base_price);
+    pageTitle = [og && og[1], tt && tt[1], h1 && h1[1]]
+        .filter(Boolean).join(" | ").replace(/<[^>]+>/g, " ")
+        .replace(/&amp;/g, "&").replace(/\s+/g, " ").trim();
+    // Bot walls ("Robot or human?", "Access Denied") don't count as read.
+    if (/robot or human|access denied|captcha|are you a human/i
+        .test(pageTitle)) {
+      pageTitle = null;
+    }
+  } catch (err) {
+    console.log(`[OfferCheck] couldn't read ${pageKey}: ` +
+      `${err.response ? err.response.status : err.message}`);
+  }
+
+  let reason = null;
+  if (pageTitle) {
+    const lower = pageTitle.toLowerCase();
+    const term = EXCLUDED_TERMS.find((t) => new RegExp(
+        `(^|[^a-z])${t.replace(/[- ]/g, "[- _]?")}([^a-z]|$)`).test(lower));
+    if (term) reason = `store page says "${term}"`;
+    // The page can be the new product's page with the cheaper open-box offer
+    // on it as another seller option (Walmart: same ip page,
+    // selectedSellerId picks the open-box offer) -- so also look at what
+    // the page says right next to this offer's price.
+    if (!reason && offerContext) {
+      reason = `the $${offer.base_price} offer on the page is ` +
+        `"${offerContext}"`;
+    }
+    console.log(`[OfferCheck] ${pageKey} page title "${pageTitle}" -> ` +
+      `${reason || "new"}; page's new-item price: ` +
+      `${pageNewPrice ? `$${pageNewPrice.price} (${pageNewPrice.source})` :
+        "not found"}`);
+    if (reason && pageNewPrice) {
+      STORE_PAGE_NEW_PRICE.set(pageKey, {price: pageNewPrice.price,
+        source: pageNewPrice.source, at: Date.now()});
+    }
+    try {
+      await db.collection("offerConditionCache").doc(cacheId).set({
+        url: pageKey, title: pageTitle.slice(0, 300), reason,
+        newPrice: pageNewPrice ? pageNewPrice.price : null,
+        newPriceSource: pageNewPrice ? pageNewPrice.source : null,
+        readable: true, checkedAt: Date.now(),
+      });
+    } catch (err) {
+      // Best effort.
+    }
+    return reason;
+  }
+
+  // Page unreadable: use the "Usually $X" note if there is one.
+  const usual = String((offer && offer.product_annotation) || "")
+      .match(/usually\s*\$\s*([\d,]+(?:\.\d+)?)/i);
+  const usualPrice = usual ? Number(usual[1].replace(/,/g, "")) : 0;
+  if (usualPrice > 0 && purchasePrice > 0 &&
+      usualPrice < purchasePrice * 0.7) {
+    reason = `usually $${usualPrice}, far below the $${purchasePrice} ` +
+      "paid -- likely open box / restored";
+  }
+  console.log(`[OfferCheck] ${pageKey} unreadable; ` +
+    `${reason || "no sign it isn't new"}`);
+  return reason;
+}
+
+/**
+ * One offer per store from a list of offers: groups by seller name and
+ * runs pickStoreOffer on each group, keeping first-seen store order.
+ * @param {Array<Object>} offers - Sellers API offers.
+ * @return {Array<Object>} One offer per store.
+ */
+function onePerStore(offers) {
+  const groups = new Map();
+  for (const o of offers || []) {
+    const key = String(o.seller_name || o.seller || "").toLowerCase().trim();
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(o);
+  }
+  return Array.from(groups.values()).map(pickStoreOffer).filter(Boolean);
+}
 
 /**
  * Why a seller offer isn't a new item, or null if it is. Google Shopping
@@ -2304,19 +2607,10 @@ async function fetchGoogleShoppingBestPrice(
 
       if (validListings.length > 0) {
         console.log("items found from phase 2");
-        const uniqueRetailersMap = new Map();
-        for (const listing of validListings) {
-          const sellerKey = (listing.seller_name || listing.seller || "")
-              .toLowerCase().trim();
-          if (!uniqueRetailersMap.has(sellerKey)) {
-            uniqueRetailersMap.set(sellerKey, listing);
-          } else {
-            const existing = uniqueRetailersMap.get(sellerKey);
-            if (listing.base_price < existing.base_price) {
-              uniqueRetailersMap.set(sellerKey, listing);
-            }
-          }
-        }
+        // One offer per store -- its regular new one (see pickStoreOffer).
+        const uniqueRetailersMap = new Map(onePerStore(validListings).map(
+            (o) => [String(o.seller_name || o.seller || "").toLowerCase()
+                .trim(), o]));
 
         const uniqueListings = Array.from(uniqueRetailersMap.values());
 
@@ -2330,10 +2624,72 @@ async function fetchGoogleShoppingBestPrice(
         // Phase 1 just because this retailer doesn't currently list it.
         let merchantListing = null;
         if (merchantName) {
-          merchantListing = uniqueListings.find((listing) =>
+          // All of this store's offers (it can appear as "Walmart" and
+          // "Walmart.com"), then its regular new one.
+          merchantListing = pickStoreOffer(validListings.filter((listing) =>
             matchesMerchant(
                 listing.seller_name || listing.seller || "", merchantName,
-            )) || null;
+            )));
+          // An offer that would be a price drop: confirm on the store's
+          // own page that it's the new item (see offerPageNotNewReason).
+          if (merchantListing && purchasePrice > 0 &&
+              merchantListing.base_price < purchasePrice) {
+            const pageReason = await offerPageNotNewReason(
+                merchantListing, purchasePrice);
+            if (pageReason) {
+              console.log(`[PriceCheck] ${extractedProductId} skipping ` +
+                `${merchantName} $${merchantListing.base_price}: ` +
+                pageReason);
+              const skipped = merchantListing;
+              const others = validListings.filter((l) => l !== skipped &&
+                matchesMerchant(l.seller_name || l.seller || "", merchantName))
+                  .sort((a, b) => b.base_price - a.base_price);
+              merchantListing = null;
+              for (const o of others) {
+                if (o.base_price >= purchasePrice ||
+                    !(await offerPageNotNewReason(o, purchasePrice))) {
+                  merchantListing = o;
+                  break;
+                }
+              }
+              // Google only listed the store's open-box offer: use the
+              // regular new price shown on that same product page, if it's
+              // a believable price for this item.
+              const pagePrice = merchantListing ? null :
+                storePageNewPrice(skipped);
+              if (pagePrice && pagePrice.price > skipped.base_price &&
+                  pagePrice.price >= purchasePrice * 0.35 &&
+                  pagePrice.price <= purchasePrice * 1.75) {
+                merchantListing = Object.assign({}, skipped, {
+                  base_price: pagePrice.price,
+                  total_price: pagePrice.price,
+                  url: pagePrice.url,
+                  product_condition: "new",
+                  product_annotation: null,
+                  priceFromStorePage: pagePrice.source,
+                });
+                console.log(`[PriceCheck] ${extractedProductId} using ` +
+                  `${merchantName}'s new-item price from its page: ` +
+                  `$${pagePrice.price} (${pagePrice.source})`);
+              } else if (pagePrice) {
+                console.log(`[PriceCheck] ${extractedProductId} page price ` +
+                  `$${pagePrice.price} not believable vs $${purchasePrice} ` +
+                  "paid; no offer");
+              }
+            }
+          }
+          if (merchantListing) {
+            console.log(`[PriceCheck] ${extractedProductId} offer used: ` +
+              JSON.stringify({
+                seller: merchantListing.seller_name || merchantListing.seller,
+                price: merchantListing.base_price,
+                title: merchantListing.title,
+                condition: merchantListing.product_condition,
+                details: merchantListing.details,
+                annotation: merchantListing.product_annotation,
+                url: merchantListing.url,
+              }));
+          }
           // A full page of 40 offers means the list was cut off -- for a
           // popular product the store can easily be further down (seen
           // with a Nest thermostat at Home Depot), so look deeper once.
@@ -2342,8 +2698,8 @@ async function fetchGoogleShoppingBestPrice(
                 extractedProductId, locationCode, languageCode,
                 undefined, undefined, matchedDataDocid,
             );
-            const found = deeper.find((o) => matchesMerchant(
-                o.seller_name || o.seller || "", merchantName));
+            const found = pickStoreOffer(deeper.filter((o) => matchesMerchant(
+                o.seller_name || o.seller || "", merchantName)));
             if (found) {
               merchantListing = Object.assign({}, found, {
                 seller_name: found.seller_name || found.seller,
@@ -2532,9 +2888,12 @@ exports.checkPricesDaily = onSchedule({
   const queue = getFunctions().taskQueue("processUserPrices");
 
   const enqueuePromises = Array.from(userIds).map(async (userId) => {
+    // The default 10-minute dispatch deadline is shorter than a big user's
+    // run, and Cloud Tasks re-sends the task when it passes -- allow the
+    // full 30 minutes (processUserPrices' timeout).
     await queue.enqueue({
       userId: userId,
-    });
+    }, {dispatchDeadlineSeconds: 1800});
   });
 
   await Promise.all(enqueuePromises);
@@ -2761,19 +3120,10 @@ async function fetchGoogleShoppingWishlistPrices(
         // Deduplicate from validListings, not the raw item list: the previous
         // version rebuilt the map from `items`, which let blacklisted and
         // refurbished sellers back in and threw on a missing seller_name.
-        const uniqueRetailersMap = new Map();
-        for (const listing of validListings) {
-          const sellerKey = (listing.seller_name || listing.seller || "")
-              .toLowerCase().trim();
-          if (!uniqueRetailersMap.has(sellerKey)) {
-            uniqueRetailersMap.set(sellerKey, listing);
-          } else {
-            const existing = uniqueRetailersMap.get(sellerKey);
-            if (listing.base_price < existing.base_price) {
-              uniqueRetailersMap.set(sellerKey, listing);
-            }
-          }
-        }
+        // One offer per store -- its regular new one (see pickStoreOffer).
+        const uniqueRetailersMap = new Map(onePerStore(validListings).map(
+            (o) => [String(o.seller_name || o.seller || "").toLowerCase()
+                .trim(), o]));
 
         const orderedTopListings = Array.from(uniqueRetailersMap.values())
             .sort((a, b) => a.base_price - b.base_price)
@@ -2874,6 +3224,67 @@ exports.processUserPrices = onTaskDispatched({
   memory: "512MiB",
 }, async (event) => {
   const userId = event.data.userId;
+  // One run per user at a time. Cloud Tasks re-sends a task whose run
+  // outlives its dispatch deadline (it was 10 min, and a user with many
+  // items takes longer), so the same user was being checked 2-3 times at
+  // once -- triple DataForSEO costs and repeated price-drop pushes.
+  if (!(await acquirePriceCheckLock(userId))) return;
+  try {
+    await runUserPriceChecks(userId);
+  } finally {
+    await releasePriceCheckLock(userId);
+  }
+});
+
+/**
+ * Takes the per-user price-check lock (priceCheckLocks/{userId}). A lock
+ * older than 35 minutes is treated as stale (the run died), since a run can
+ * last at most 30.
+ * @param {string} userId - The user.
+ * @return {Promise<boolean>} True if this run may go ahead.
+ */
+async function acquirePriceCheckLock(userId) {
+  const db = admin.firestore();
+  const ref = db.collection("priceCheckLocks").doc(userId);
+  try {
+    return await db.runTransaction(async (tx) => {
+      const snap = await tx.get(ref);
+      const d = snap.exists ? snap.data() : null;
+      if (d && d.running && Date.now() - (d.startedAt || 0) <
+          35 * 60 * 1000) {
+        console.log(`Price check for ${userId} already running since ` +
+          `${new Date(d.startedAt).toISOString()}; skipping this duplicate.`);
+        return false;
+      }
+      tx.set(ref, {running: true, startedAt: Date.now()});
+      return true;
+    });
+  } catch (err) {
+    console.error(`Price check lock for ${userId} failed:`, err);
+    return true;
+  }
+}
+
+/**
+ * Releases the per-user price-check lock.
+ * @param {string} userId - The user.
+ * @return {Promise<void>} Resolves when released.
+ */
+async function releasePriceCheckLock(userId) {
+  try {
+    await admin.firestore().collection("priceCheckLocks").doc(userId).set(
+        {running: false, finishedAt: Date.now()}, {merge: true});
+  } catch (err) {
+    console.error(`Releasing price check lock for ${userId} failed:`, err);
+  }
+}
+
+/**
+ * The daily price check for one user's tracked receipt items.
+ * @param {string} userId - The user.
+ * @return {Promise<void>} Resolves when every item is checked.
+ */
+async function runUserPriceChecks(userId) {
   const db = admin.firestore();
 
   const userDoc = await db.collection("users").doc(userId).get();
@@ -3153,7 +3564,7 @@ exports.processUserPrices = onTaskDispatched({
   }
 
   console.log(`Finished processing price checks for user ${userId}`);
-});
+}
 
 exports.processUserWishlistPrices = onTaskDispatched({
   retryConfig: {
@@ -4670,8 +5081,8 @@ async function findStoreOffersViaSellers(rawItems, merchant, query,
         undefined, undefined, c.it.data_docid || null)));
   const out = [];
   toCheck.forEach((c, i) => {
-    const atStore = offers[i].find((o) =>
-      matchesMerchant(o.seller_name || o.seller || "", merchant));
+    const atStore = pickStoreOffer(offers[i].filter((o) =>
+      matchesMerchant(o.seller_name || o.seller || "", merchant)));
     console.log(`[Sellers] ${c.productId} "${c.it.title}": ` +
       `${offers[i].length} sellers, at "${merchant}": ` +
       `${atStore ? "$" + atStore.base_price : "no"} | sellers: ` +
