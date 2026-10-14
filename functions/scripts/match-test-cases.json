@@ -1,0 +1,65 @@
+[
+  {
+    "store": "Home Depot",
+    "zip": "10036",
+    "itemName": "Nest Thermostat - Wi-Fi Thermostat",
+    "brand": "Google",
+    "price": 129.0,
+    "receiptLine": "NEST THERMOSTAT",
+    "upc": "193575007649",
+    "expect": [],
+    "reject": [
+      "+",
+      "trim",
+      "learning",
+      "bundle",
+      "kit"
+    ]
+  },
+  {
+    "store": "Best Buy",
+    "zip": "10036",
+    "itemName": "Halo Wireless Muscle Stimulator",
+    "brand": "Chirp",
+    "price": 143.99,
+    "expect": [],
+    "reject": [
+      "+",
+      "bundle",
+      "pads",
+      "replacement"
+    ]
+  },
+  {
+    "store": "Target",
+    "zip": "10036",
+    "itemName": "Apple AirTag",
+    "brand": "Apple",
+    "price": 29.0,
+    "expect": [],
+    "reject": [
+      "loop",
+      "case",
+      "holder",
+      "keychain",
+      "4 pack",
+      "4-pack",
+      "+"
+    ]
+  },
+  {
+    "store": "Best Buy",
+    "zip": "10036",
+    "itemName": "Sony WH-1000XM5 Noise Canceling Wireless Headphones",
+    "brand": "Sony",
+    "price": 250.0,
+    "expect": [],
+    "reject": [
+      "+",
+      "jbl",
+      "bundle",
+      "case",
+      "earbuds"
+    ]
+  }
+]
