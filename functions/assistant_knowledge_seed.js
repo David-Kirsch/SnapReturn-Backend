@@ -101,7 +101,31 @@ const ARTICLES = [
       "Search Products, then select the correct item. SnapReturn then " +
       "tracks the price of that product. This button is a Pro feature and " +
       "can be used once per item. There's no need to delete the item or " +
-      "re-scan the receipt.",
+      "re-scan the receipt. Adding your ZIP code in Settings > Shopping " +
+      "Region & Currency also helps, because some stores only show prices " +
+      "for a specific area.",
+  },
+  {
+    id: "app-price-drop-not-found",
+    title: "SnapReturn can't find my item for price tracking",
+    keywords: ["find", "found", "not found", "can't", "cannot", "missing",
+      "match", "matching", "search", "barcode", "upc", "link", "zip",
+      "postal", "location", "store", "nearby", "price", "tracking"],
+    content:
+      "After you scan a receipt, SnapReturn looks for each item at the " +
+      "store you bought it from, which takes about a minute. Price " +
+      "tracking only starts once the item is matched to a product. If it " +
+      "can't find the item, or asks \"Is this your item?\" with the wrong " +
+      "product, here's how to help: 1) Add your ZIP code in Settings > " +
+      "Shopping Region & Currency. Some stores only show prices for a " +
+      "specific area, so this lets SnapReturn check stores near you. " +
+      "2) Open the item and tap Search to look it up by name. A short name " +
+      "with the model number works best. 3) Tap Scan barcode and scan the " +
+      "barcode on the product or its box. 4) Use a link: copy the " +
+      "product's page from the store's website or app and paste it in, or " +
+      "share the page to SnapReturn from your browser. Receipts often " +
+      "shorten product names, so a barcode or link is the most reliable " +
+      "way to match. Price tracking is a Pro feature.",
   },
   {
     id: "app-warranty-passport",

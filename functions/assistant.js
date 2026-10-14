@@ -33,7 +33,7 @@ const {ARTICLES: SEED_ARTICLES} = require("./assistant_knowledge_seed");
 const DAILY_LIMITS = {FREE: 5, PRO: 60};
 // Bump when assistant_knowledge_seed.js changes so the starter articles are
 // re-applied on the next request (only the seeded doc IDs are overwritten).
-const KNOWLEDGE_SEED_VERSION = 5;
+const KNOWLEDGE_SEED_VERSION = 6;
 
 const MAX_QUESTION_LENGTH = 1000;
 // How many earlier messages are sent to the model as conversation context.
