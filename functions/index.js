@@ -816,17 +816,76 @@ async function resolveStoreLocation(userId, receiptData, fallbackLocationCode) {
  * DataForSEO: stock imagery
  * ------------------------------------------------------------------ */
 
+/** Sellers whose photos are usually people's own shots of a used item. */
+const USER_PHOTO_SELLERS = [
+  "ebay", "mercari", "poshmark", "depop", "grailed", "offerup",
+  "facebook", "craigslist", "swappa", "back market", "backmarket",
+  "decluttr", "gazelle", "etsy", "whatnot", "letgo", "kijiji",
+  "vinted", "shpock", "nextdoor", "5miles", "bonanza",
+];
+
+/**
+ * Picks the Google Shopping listing whose image to use as an item's stock
+ * photo. The first result is often a used listing on eBay / Mercari with
+ * someone's own photo of the item (a box on a counter), so: skip resale
+ * marketplaces, marketplace third-party sellers and used / open-box
+ * listings; then prefer the receipt's store, the brand's own store and big
+ * retailers (clean catalog photos), and titles that best match the item.
+ * @param {Array<Object>} items - Google Shopping result items.
+ * @param {string} keyword - What was searched (the item name).
+ * @param {Object} [opts] - {merchant, brand}.
+ * @return {?Object} The listing to take product_images[0] from, or null.
+ */
+function pickStockImageListing(items, keyword, opts = {}) {
+  const withImage = (items || []).filter((it) =>
+    it && it.product_images && it.product_images.length > 0);
+  if (withImage.length === 0) return null;
+  const brand = String(opts.brand || "").toLowerCase().trim();
+  const merchant = String(opts.merchant || "");
+  let best = null;
+  let bestScore = -Infinity;
+  withImage.forEach((it, idx) => {
+    const seller = String(it.seller || it.seller_name || it.domain || "");
+    const lowerSeller = seller.toLowerCase();
+    const title = String(it.title || "");
+    if (USER_PHOTO_SELLERS.some((u) => lowerSeller.includes(u)) ||
+        BLACKLISTED_RETAILERS.some((b) => lowerSeller.includes(b)) ||
+        isMarketplaceThirdPartySeller(seller) ||
+        EXCLUDED_TERMS.some((t) => title.toLowerCase().includes(t))) {
+      return;
+    }
+    let score = titleRelevanceScore(keyword, title);
+    if (merchant && matchesMerchant(seller, merchant)) score += 0.4;
+    if (brand && brand.length >= 3 && lowerSeller.includes(brand)) {
+      score += 0.4;
+    }
+    if (TRUSTED_RETAILERS.some((r) => matchesMerchant(seller, r))) {
+      score += 0.25;
+    }
+    score -= idx * 0.005; // Google's order breaks ties
+    if (score > bestScore) {
+      bestScore = score;
+      best = it;
+    }
+  });
+  // Nothing clean: rather a resale photo than no image at all.
+  return best || withImage[0];
+}
+
 /**
  * Fetches the stock image URL for a given product keyword from DataForSEO.
  * @param {string} keyword The product name to search for
  * @param {number} [locationCode=2840] The location code for search
  * @param {string} [languageCode="en"] The language code for search
+ * @param {Object} [opts] {merchant, brand}: the receipt's store and the
+ *   item's brand, whose own listings have the cleanest product photos.
  * @return {Promise<string|null>} The image URL or null if not found
  */
 async function fetchStockImageFromDataForSEO(
     keyword,
     locationCode = DEFAULT_LOCATION_CODE,
     languageCode = DEFAULT_LANGUAGE_CODE,
+    opts = {},
 ) {
   const auth = DATAFORSEO_AUTH;
 
@@ -883,14 +942,11 @@ async function fetchStockImageFromDataForSEO(
     if (taskCompleted && taskResult) {
       const items = taskResult[0].items;
       if (items && items.length > 0) {
-        const firstProductWithImage = items.find(
-            (item) => item.product_images && item.product_images.length > 0,
-        );
-        if (firstProductWithImage) {
-          console.log(
-              "Found image URL:", firstProductWithImage.product_images[0],
-          );
-          return firstProductWithImage.product_images[0];
+        const pick = pickStockImageListing(items, keyword, opts);
+        if (pick) {
+          console.log(`Stock image from "${pick.seller || pick.domain}" ` +
+            `("${pick.title}"):`, pick.product_images[0]);
+          return pick.product_images[0];
         }
       }
     }
@@ -928,6 +984,7 @@ exports.fetchProductMetadataOnCreate = onDocumentCreated(
           );
           const imageUrl = await fetchStockImageFromDataForSEO(
               searchKeyword, locationCode, languageCode,
+              {merchant: receiptData.merchantName, brand: item.brand},
           );
           if (imageUrl) {
             items[i].stockImageUrl = imageUrl;
@@ -7109,7 +7166,7 @@ exports.assistantChat = require("./assistant").createAssistantChat({
 // Internals for scripts/match-accuracy.js. Only exposed when that script
 // sets SNAPRETURN_TEST_HARNESS, so deploys never see them.
 if (process.env.SNAPRETURN_TEST_HARNESS === "1") {
-  module.exports.__test = {
+  module.exports.__test = {pickStockImageListing,
     matchReceiptItem,
     geocodeAddress,
     geocodePostalCode,
